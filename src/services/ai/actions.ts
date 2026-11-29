@@ -378,7 +378,6 @@ export function translateUntranslatedLines(): void {
   if (!settings.get.selectedIntegrationId()) return;
   if (!isPromptTemplateSelected()) return;
   const translationLines = editor.get.lines();
-  const autoMarkLinesCompleted = settings.get.autoMarkLinesCompleted();
   const lines = translationLines.filter((line) => !line.output);
   if (!lines.length) return;
   try {
@@ -388,13 +387,7 @@ export function translateUntranslatedLines(): void {
         results.forEach(({ line, translatedText }) => {
           const lineIndex = translationLines.indexOf(line);
           if (lineIndex < 0) return;
-          editor.updateTranslatedText({ lineIndex, text: translatedText });
-          if (autoMarkLinesCompleted)
-            editor.setLineCompleted({
-              lineIndex,
-              completed: Boolean(translatedText),
-              skipHistory: true,
-            });
+          editor.updateLineText({ lineIndex, text: translatedText, column: 'output' });
         });
       },
       onChunkError: ({ error }) => {

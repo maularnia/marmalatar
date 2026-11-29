@@ -10,8 +10,8 @@ import VideoPlayer from '../VideoPlayer/VideoPlayer';
 import type { VirtualizedListHandle } from '../VirtualizedList/VirtualizedList';
 import Waveform from '../Waveform/Waveform';
 import { EditorTableHeader } from '../WorkTable/EditorTableHeader';
-import { CSSColor, CSSVar, ThemeColors } from '@src/theme/utils';
-import { TShade } from '@src/theme/definitions';
+import { SearchHeader } from '../Search/SearchHeader';
+import { CSSVar } from '@src/theme/utils';
 
 const VideoBlock = styled.div`
   position: sticky;
@@ -25,23 +25,28 @@ const VideoBlock = styled.div`
 
   /* One background and blur for the whole floating stack (player on small screens, waveform,
      table header) instead of one per part. They live on a layer under the content, masked so that
-     both the theme background (half strength) and the blur hold down to 90% of the block, then
-     fade out over the last 10% -- a backdrop-filter can't be graded itself, and masking the block
-     would fade its content too. Isolation keeps the layer's negative z-index inside the block. */
+     both fade out towards the bottom -- a backdrop-filter can't be graded itself, and masking the
+     block would fade its content too. Isolation keeps the layer's negative z-index inside the
+     block. */
   isolation: isolate;
   &::before {
     content: '';
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: ${CSSColor(ThemeColors.BG, TShade.DEFAULT, 50)};
-    backdrop-filter: blur(${CSSVar('blurExtreme')});
-    mask-image: linear-gradient(to bottom, black 0%, black 90%, transparent 100%);
+    background: ${CSSVar('mainTableHeaderBg')};
+    backdrop-filter: ${CSSVar('mainTableHeaderBackdrop')};
+    mask-image: ${CSSVar('mainTableHeaderMaskWithVideo')};
     pointer-events: none;
   }
-  /* Larger screens hold only the table header here: a longer fade, from 75% down */
+  /* Larger screens hold only the table header here */
   &.isLargeScreen::before {
-    mask-image: linear-gradient(to bottom, black 0%, black 50%, transparent 100%);
+    mask-image: ${CSSVar('mainTableHeaderMask')};
+  }
+  /* Find & Replace's fields: above everything in the rows (their line numbers sit at 5), so a
+     press on them never reaches a row scrolled under them */
+  &.isSearchOpen {
+    z-index: 6;
   }
 `;
 
@@ -58,13 +63,17 @@ const estimatedRowHeight = 100;
 type FloatingVideoBlockProps = {
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   virtualizedListRef: RefObject<VirtualizedListHandle | null>;
+  /** The focused line's index in the listed lines (-1 when none), for scrolling it into view */
   focusedItemIndex: number;
+  /** The focused line's index in the project, for the waveform, which shows every line */
+  focusedLineIndex: number | null;
 };
 
 export default function FloatingVideoBlock({
   scrollContainerRef,
   virtualizedListRef,
   focusedItemIndex,
+  focusedLineIndex,
 }: FloatingVideoBlockProps) {
   const [
     isSmallScreen,
@@ -75,6 +84,7 @@ export default function FloatingVideoBlock({
     videoFilePath,
     timelineDurationMs,
     waveformPeaks,
+    isSearchOpen,
   ] = useAppSelectors(
     settings.selectIsSmallScreen,
     media.selectActiveLineIndex,
@@ -83,7 +93,8 @@ export default function FloatingVideoBlock({
     editor.selectIsVideoCollapsed,
     media.selectVideoFilePath,
     editor.selectTimelineDurationMs,
-    media.selectWaveformPeaks
+    media.selectWaveformPeaks,
+    editor.selectIsSearchOpen
   );
   const isLargeScreen = screenSize !== TScreenSize.SMALL;
   // Without a video the player shows only its control bar, as if collapsed
@@ -165,6 +176,15 @@ export default function FloatingVideoBlock({
         !media.getVideoElement()
       )
         return;
+      // Only while focus is in the rows: the focused line can also change position without being
+      // moved to (it reappears in the list as a search query changes, while the search field
+      // above keeps focus), and the list mustn't jump to it then
+      const activeElement = document.activeElement;
+      if (
+        !scrollContainerRef.current.contains(activeElement) ||
+        videoContainerRef.current.contains(activeElement)
+      )
+        return;
       const listOffsetTop = virtualizedListRef.current.getListOffsetTop();
       const focusedLineTop =
         listOffsetTop + virtualizedListRef.current.getElementPositionByIndex(focusedItemIndex);
@@ -217,7 +237,7 @@ export default function FloatingVideoBlock({
   }, [isCollapsed, scrollContainerRef]);
 
   return (
-    <VideoBlock ref={videoContainerRef} className={classNames({ isLargeScreen })}>
+    <VideoBlock ref={videoContainerRef} className={classNames({ isLargeScreen, isSearchOpen })}>
       {isSmallScreen && (
         <>
           {/* Always there: an empty player (whose control bar picks a video) and a flat waveform until
@@ -230,7 +250,7 @@ export default function FloatingVideoBlock({
             peaks={waveformPeaks}
             videoDurationMs={timelineDurationMs}
             activeLineIndex={activeLineIndex}
-            focusedLineIndex={focusedItemIndex >= 0 ? focusedItemIndex : null}
+            focusedLineIndex={focusedLineIndex}
             translationLines={translationLines}
             onLineTimingChange={(lineIndex, startTime, endTime) => {
               editor.updateLineTiming({ lineIndex, startTime, endTime });
@@ -238,8 +258,11 @@ export default function FloatingVideoBlock({
           />
         </>
       )}
+      {/* Find & Replace's fields over a read-only header: the table lists its results, and the
+          header's mode and column controls would act on the whole table */}
+      {isSearchOpen && <SearchHeader areaRef={scrollContainerRef} />}
       <OverflowContainer>
-        <EditorTableHeader />
+        <EditorTableHeader readOnly={isSearchOpen} />
       </OverflowContainer>
     </VideoBlock>
   );
