@@ -125,14 +125,19 @@ export function registerLineInput(
     if (!row) return;
     row[column] = null;
     if (!row.source && !row.output && !row.character) lineInputs.delete(lineIndex);
-    // The focused input is going away while it holds the editor's focus (its row remounts: a new
-    // render epoch, another project's lines): bring focus back once it registers again
+    // The focused input is going away while it holds DOM focus (its row remounts: a new render
+    // epoch, another project's lines): bring focus back once it registers again. Only when focus
+    // really dropped out with it -- this runs in the row's effect cleanup, after the node left the
+    // DOM, so an input that had focus leaves it on body. The editor's focused line and column
+    // outlive a blur, so otherwise a row leaving the list (a search query that drops it) would
+    // pull focus back from wherever the user is (the search field, the menu) once it returns.
     if (
       !pendingFocus &&
+      isFocusLost() &&
       Service.select(selectFocusedLineIndex) === lineIndex &&
       Service.select(selectFocusedColumn) === column
     ) {
-      pendingFocus = { lineIndex, column, selectAll: false };
+      pendingFocus = { lineIndex, column, selectAll: false, recover: true };
     }
     return;
   }
@@ -253,24 +258,33 @@ function focusInput(
 // one in the store -- which pins it, so the list mounts it -- and DOM focus follows the moment its
 // input registers (registerLineInput), not after a guessed number of frames. Any newer focus request
 // replaces it, and it's dropped if the focused line moves on before the input appears.
+// `recover` marks one registerLineInput left for an input that unmounted with focus, rather than
+// a focusLine request: it only applies while focus is still nowhere.
 let pendingFocus: {
   lineIndex: number;
   column: TInputColumn;
   selectAll: boolean;
   caretEntry?: TCaretEntry;
+  recover?: boolean;
 } | null = null;
+
+// Nothing has focus: the focused element was removed, or focus was never placed
+const isFocusLost = (): boolean =>
+  !document.activeElement || document.activeElement === document.body;
 
 function resolvePendingFocus(lineIndex: number, column: TInputColumn): void {
   if (!pendingFocus || pendingFocus.lineIndex !== lineIndex || pendingFocus.column !== column) {
     return;
   }
-  const { selectAll, caretEntry } = pendingFocus;
+  const { selectAll, caretEntry, recover } = pendingFocus;
   pendingFocus = null;
   if (Service.select(selectFocusedLineIndex) !== lineIndex) return;
   // Registration happens while React commits the row: focus once that's done
   queueMicrotask(() => {
     const el = getLineInput(lineIndex, column);
     if (!el || Service.select(selectFocusedLineIndex) !== lineIndex) return;
+    // A recovery never takes focus from something the user moved to meanwhile
+    if (recover && !isFocusLost()) return;
     focusInput(el, column, selectAll, caretEntry);
     Service.dispatch(setFocusedColumn(column));
   });

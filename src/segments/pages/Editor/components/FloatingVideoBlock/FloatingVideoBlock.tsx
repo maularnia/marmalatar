@@ -176,6 +176,15 @@ export default function FloatingVideoBlock({
         !media.getVideoElement()
       )
         return;
+      // Only while focus is in the rows: the focused line can also change position without being
+      // moved to (it reappears in the list as a search query changes, while the search field
+      // above keeps focus), and the list mustn't jump to it then
+      const activeElement = document.activeElement;
+      if (
+        !scrollContainerRef.current.contains(activeElement) ||
+        videoContainerRef.current.contains(activeElement)
+      )
+        return;
       const listOffsetTop = virtualizedListRef.current.getListOffsetTop();
       const focusedLineTop =
         listOffsetTop + virtualizedListRef.current.getElementPositionByIndex(focusedItemIndex);
