@@ -34,9 +34,6 @@ export type VirtualizedListHandle = {
   getElementHeightByIndex: (index: number) => number;
   isRenderedByIndex: (index: number) => boolean;
   forceRerender: () => void;
-  /** Null when items 0..index all have measured heights, so the item's position is exact; otherwise
-   * a promise resolving once they do (measureOnInit's pass gets past it), or the list unmounts */
-  waitUntilMeasured: (index: number) => Promise<void> | null;
 };
 
 type VirtualizedListProps<T extends VirtualizedItem> = {
@@ -183,18 +180,10 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     onInitMeasureComplete,
   };
 
-  // Callers waiting for items up to an index to be measured (waitUntilMeasured). An item's position
-  // is the sum of the heights above it, so it's exact only once every one of them is measured
-  const measureWaitsRef = useRef<{ index: number; resolve: () => void }[]>([]);
-  // The list unmounting (another project, leaving the page) ends every wait: nothing would resolve
-  // them otherwise
-  useEffect(
-    () => () => {
-      measureWaitsRef.current.forEach(({ resolve }) => resolve());
-      measureWaitsRef.current = [];
-    },
-    []
-  );
+  // Heights the pass has measured, held back until it's over: applied one by one, each would move
+  // every row below it, and the table would shift under the user for the whole pass. Rows on
+  // screen measuring themselves still apply theirs at once (itemHeightsRef)
+  const pendingHeightsRef = useRef<Map<string | number, number>>(new Map());
 
   // Picks the next item without a height, starting or ending the pass as needed
   const advanceMeasure = useCallback(() => {
@@ -203,27 +192,22 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     const callbacks = measureCallbacksRef.current;
     let measured = 0;
     let next: T | undefined;
-    let firstUnmeasuredIndex = currentItems.length;
-    for (let index = 0; index < currentItems.length; index++) {
-      const item = currentItems[index];
-      if (itemHeightsRef.current.has(getItemKey(item))) measured += 1;
-      else if (!next) {
-        next = item;
-        firstUnmeasuredIndex = index;
-      }
-    }
-    // Every item above the first unmeasured one has its height: waits for those are over
-    if (measureWaitsRef.current.length > 0) {
-      const waits = measureWaitsRef.current;
-      measureWaitsRef.current = waits.filter(({ index }) => index >= firstUnmeasuredIndex);
-      waits.forEach((wait) => {
-        if (wait.index < firstUnmeasuredIndex) wait.resolve();
-      });
+    for (const item of currentItems) {
+      const key = getItemKey(item);
+      if (itemHeightsRef.current.has(key) || pendingHeightsRef.current.has(key)) measured += 1;
+      else next ??= item;
     }
     if (!next) {
       if (isMeasuringRef.current) {
         isMeasuringRef.current = false;
         changeMeasuringKey(null);
+        // The pass is over: its heights apply all at once. A row that measured itself on screen
+        // meanwhile keeps its own, the more recent
+        pendingHeightsRef.current.forEach((height, key) => {
+          if (!itemHeightsRef.current.has(key)) itemHeightsRef.current.set(key, height);
+        });
+        pendingHeightsRef.current.clear();
+        recalculateRef.current();
         callbacks.onInitMeasureComplete?.();
       }
       return;
@@ -324,18 +308,6 @@ export default function VirtualizedList<T extends VirtualizedItem>({
       if (!item) return 0;
       return itemHeightsRef.current.get(getItemKey(item)) ?? rowHeightEstimateRef.current;
     },
-    waitUntilMeasured: (index) => {
-      const currentItems = itemsRef.current;
-      const last = Math.min(index, currentItems.length - 1);
-      let isMeasured = true;
-      for (let i = 0; i <= last && isMeasured; i++) {
-        isMeasured = itemHeightsRef.current.has(getItemKey(currentItems[i]));
-      }
-      if (isMeasured || !measureOnInit) return null;
-      return new Promise<void>((resolve) => {
-        measureWaitsRef.current.push({ index: last, resolve });
-      });
-    },
     isRenderedByIndex: (index) =>
       visiblePortionRef.current.some((portion) => portion.index === index),
     forceRerender: () => {
@@ -412,6 +384,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
   // each row's own measurement effect, which reports back through the existing `onMeasure` path.
   useResizeWatch(scrollContainerRef, 100, () => {
     itemHeightsRef.current.clear();
+    pendingHeightsRef.current.clear();
     onRenderEpochEnded?.();
     visibleKeyRef.current = '';
     recalculateRef.current();
@@ -419,7 +392,6 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     advanceMeasureRef.current();
   });
 
-  const onMeasureByKeyRef = useRef<(key: string | number, height: number) => void>(() => {});
   const onMeasureByKey = (key: string | number, height: number) => {
     // A row is never 0 tall: a 0 comes from one not laid out (an ancestor hidden), and must neither
     // replace a real height nor count as measured
@@ -429,10 +401,22 @@ export default function VirtualizedList<T extends VirtualizedItem>({
       itemHeightsRef.current.set(key, height);
       recalculateVisiblePortion();
     }
+    // Shown now that it can be placed exactly. Straight on the node: a recorded height doesn't
+    // always render the list again (positions may stay put), and the next render agrees anyway
+    const slot = slotNodesRef.current.get(key);
+    if (slot) slot.style.opacity = '';
     // Any item reporting (the measured one, or a visible row measuring itself) moves the pass on
     if (isMeasuringRef.current) advanceMeasure();
   };
-  onMeasureByKeyRef.current = onMeasureByKey;
+
+  // The pass's own measurement, of the item rendered out of sight: kept aside until the pass is
+  // over (pendingHeightsRef), then the pass moves on
+  const onPreRenderMeasureRef = useRef<(key: string | number, height: number) => void>(() => {});
+  onPreRenderMeasureRef.current = (key, height) => {
+    if (height <= 0) return;
+    if (!itemHeightsRef.current.has(key)) pendingHeightsRef.current.set(key, height);
+    if (isMeasuringRef.current) advanceMeasure();
+  };
 
   // Always look up items from the current `items` prop, not from visiblePortion.
   // visiblePortion is updated via an effect (one render behind) so its item references
@@ -448,7 +432,12 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     return (
       <Slot
         key={`virtualized-slot-${key}-${renderEpoch}`}
-        style={{ top }}
+        // Invisible until measured: placed from the estimate, it would overlap or leave a gap
+        // (onMeasureByKey shows it once its height is in)
+        style={{
+          top,
+          opacity: measureOnInit && !itemHeightsRef.current.has(key) ? 0 : undefined,
+        }}
         ref={(node) => {
           if (node) {
             slotNodesRef.current.set(key, node);
@@ -472,7 +461,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     () =>
       measuringKey === null
         ? undefined
-        : (height: number) => onMeasureByKeyRef.current(measuringKey, height),
+        : (height: number) => onPreRenderMeasureRef.current(measuringKey, height),
     [measuringKey]
   );
 

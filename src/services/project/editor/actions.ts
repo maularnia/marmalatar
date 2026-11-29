@@ -72,7 +72,6 @@ import {
   selectIsEditMode,
   selectLines,
   setEditorMode,
-  setIsBuildingTable,
   setFocusedColumn,
   setFocusedLineIndex,
   setLineCompleted,
@@ -105,18 +104,6 @@ const lines = (): TSubtitleLine[] => Service.select(selectLines);
 type TBulkJobState = { ai: { currentBulkJob: { running: boolean } | null } };
 const isBulkTranslationRunning = (): boolean =>
   Service.select((state: TBulkJobState) => Boolean(state.ai.currentBulkJob?.running));
-
-// ── Table measuring ──────────────────────────────────────────────────────────
-
-// The Editor page's table, telling when a line's position is exact: null when it already is,
-// otherwise a promise resolving once its measuring pass has got past the line (VirtualizedList's
-// waitUntilMeasured). The page registers it while it's mounted -- this service can't import it.
-type TLineMeasureWait = (lineIndex: number) => Promise<void> | null;
-let waitUntilLineMeasured: TLineMeasureWait | null = null;
-
-export function registerTableMeasure(wait: TLineMeasureWait | null): void {
-  waitUntilLineMeasured = wait;
-}
 
 // ── Line inputs ──────────────────────────────────────────────────────────────
 
@@ -217,8 +204,7 @@ type TGoToLineOptions = {
 
 /** Goes to a line: makes it (and a column) the focused one, moving DOM focus to its input unless the
  * input already has it, and so scrolling the table to it. A line scrolled out of the table still
- * becomes focused, which pins it, and its input takes focus as soon as it mounts. One the table's
- * measuring pass hasn't reached yet waits for it first, the table covered by its loader.
+ * becomes focused, which pins it, and its input takes focus as soon as it mounts.
  * - a line index: that line. Returns whether its input exists (is rendered)
  * - `'last'`: wherever the user last was, falling back to the first line when nothing was focused
  *   yet (an overlay just closed, a project just opened). Returns false when there are no lines
@@ -247,25 +233,6 @@ export function goToLine(
   const { column = modeColumn(), selectAll = false, caretEntry, seek = false } = options;
   if (!lines()[target]) return false;
   const el = getLineInput(target, column);
-  // The newest request wins: an older one still waiting for the table must not fire later. Not an
-  // input syncing the store from its own onFocus (it already has focus): focus coming back to where
-  // it was, as the Go to dialog closes, mustn't drop the jump the dialog asked for
-  const isSyncOnly = el !== null && !selectAll && el.contains(document.activeElement);
-  if (!isSyncOnly) cancelMeasureWait();
-  // Not rendered, and its position still an estimate (the measuring pass hasn't got past it):
-  // pinning it now would land it elsewhere, drifting as heights arrive. Gone to once it's exact
-  const measured = el ? null : waitUntilLineMeasured?.(target);
-  if (measured) {
-    const wait = { target, options };
-    measureWait = wait;
-    Service.dispatch(setIsBuildingTable(true));
-    void measured.then(() => {
-      if (measureWait !== wait) return;
-      cancelMeasureWait();
-      goToLine(target, options);
-    });
-    return false;
-  }
   if (seek) media.seekToLine(target);
   if (!el) {
     // A line scrolled out of the virtualized list has no input, but still becomes focused -- which
@@ -286,16 +253,6 @@ export function goToLine(
   setFocusedLine(target);
   Service.dispatch(setFocusedColumn(column));
   return true;
-}
-
-// A goToLine waiting for the table's measuring pass to reach its line (the table covered by its
-// loader meanwhile, isBuildingTable). Any newer goToLine, or another project opening, drops it
-let measureWait: { target: number; options: TGoToLineOptions } | null = null;
-
-function cancelMeasureWait(): void {
-  if (!measureWait) return;
-  measureWait = null;
-  Service.dispatch(setIsBuildingTable(false));
 }
 
 /** Asks for a line number (the Go to dialog, Ctrl+G) and goes to that line, with the video seeked
@@ -374,12 +331,10 @@ function resolvePendingFocus(lineIndex: number, column: TInputColumn): void {
   });
 }
 
-/** Drops a focus request still waiting for its input or for the table. The project service calls it whenever the
+/** Drops a focus request still waiting for its input. The project service calls it whenever the
  * open project changes, alongside clearSplitCursor: a request is only meaningful for its project. */
 export function clearPendingFocus(): void {
   pendingFocus = null;
-  // A wait for the table is just as tied to its project's lines
-  cancelMeasureWait();
 }
 
 // Several operations (split/merge/insert/remove line, undo/redo) dispatch a change that bumps the
