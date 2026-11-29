@@ -1,4 +1,7 @@
 {
+  "virtualizedList": {
+    "preparing": "Preparing the list"
+  },
   "tableHeader": {
     "character": "Character"
   },

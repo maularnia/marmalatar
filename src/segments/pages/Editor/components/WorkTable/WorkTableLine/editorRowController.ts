@@ -24,11 +24,25 @@ function getSelectedTextIn(input: HTMLElement): string {
 
 /** The table's rows (Find & Replace's results included): their inputs go to the editor's registry,
  * focus and navigation to the editor, and their caret and selection feed the editor's split cursor
- * and source selection. */
+ * and source selection. `isPreRender`: a row rendered only to be measured, which does none of it. */
+const noop = () => {};
+
+/** A row pre-rendered only to be measured (the list's measureOnInit): out of sight and out of reach,
+ * it stays out of the editor's registry -- the line's real input, if rendered, is the one focus
+ * goes to -- and never focuses or navigates */
+const PRE_RENDER_ROW_CONTROLLER: TLineRowController = {
+  registerInput: noop,
+  onInputFocus: noop,
+  onInputBlur: noop,
+  navigateFromEdge: () => false,
+};
+
 export function makeEditorRowController(
   lineIndex: number,
-  zoneRef: RefObject<HTMLElement | null>
+  zoneRef: RefObject<HTMLElement | null>,
+  { isPreRender = false }: { isPreRender?: boolean } = {}
 ): TLineRowController {
+  if (isPreRender) return PRE_RENDER_ROW_CONTROLLER;
   return {
     registerInput: (column, el) => {
       editor.registerLineInput(lineIndex, column, el);

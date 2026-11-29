@@ -13,11 +13,14 @@ import { TIcon } from '@ui-toolkit/Icon/icons';
 import Tooltip, { TooltipComplex, TooltipKeystrokeHint } from '@ui-toolkit/Tooltip';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
+import { ProjectProgressBar } from './ProjectProgressBar';
 
 // No background or blur of its own: the floating block it sits in (FloatingVideoBlock.tsx)
 // carries them for the whole stack
 const Row = styled.div`
   position: relative;
+  /* Keeps the progress fill's negative z-index inside the row, under the cells */
+  isolation: isolate;
   display: grid;
   grid-template-columns: var(--current-grid-template);
   gap: 0;
@@ -97,14 +100,18 @@ type TEditorTableHeaderProps = {
 export const EditorTableHeader = ({ readOnly = false }: TEditorTableHeaderProps) => {
   const { t } = useTranslation('editor');
   const languageOptions = useLanguageOptions();
-  const [sourceLanguage, targetLanguage, isEditMode, isBusy] = useAppSelectors(
+  const [sourceLanguage, targetLanguage, isEditMode, isAiBusy, isTableLocked] = useAppSelectors(
     projects.selectSourceLanguage,
     projects.selectTargetLanguage,
     editor.selectIsEditMode,
-    ai.selectIsBusy
+    ai.selectIsBusy,
+    editor.selectIsTableLocked
   );
+  // The table's first measuring pass locks editing like a running translation does
+  const isBusy = isAiBusy || isTableLocked;
   return (
     <Row>
+      <ProjectProgressBar />
       <Cell>
         <Select
           value={sourceLanguage ?? TLanguage.English}

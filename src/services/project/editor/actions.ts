@@ -87,6 +87,7 @@ import {
   selectSearchReplacement,
   selectSearchResultLines,
   selectIsSearchOpen,
+  selectIsTableLocked,
   textReplacedInLines,
   type TSearchColumn,
 } from './slice';
@@ -413,7 +414,10 @@ export function navigateLine(
   return true;
 }
 
+/** Plays from the focused line, or pauses. Never while the table's first measuring pass locks it
+ * (the Editor page): the video stays stopped until the project is ready to work on. */
 export function playFocusedLine(): void {
+  if (Service.select(selectIsTableLocked)) return;
   const focusedLineIndex = Service.select(selectFocusedLineIndex);
   if (focusedLineIndex === null || !lines()[focusedLineIndex]) return;
   media.seekToLine(focusedLineIndex);
