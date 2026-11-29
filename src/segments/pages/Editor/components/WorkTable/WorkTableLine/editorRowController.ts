@@ -22,8 +22,9 @@ function getSelectedTextIn(input: HTMLElement): string {
   return selection.toString();
 }
 
-/** The main table's rows: their inputs go to the editor's registry, focus and navigation to the
- * editor, and their caret and selection feed the editor's split cursor and source selection. */
+/** The table's rows (Find & Replace's results included): their inputs go to the editor's registry,
+ * focus and navigation to the editor, and their caret and selection feed the editor's split cursor
+ * and source selection. */
 export function makeEditorRowController(
   lineIndex: number,
   zoneRef: RefObject<HTMLElement | null>
@@ -37,12 +38,8 @@ export function makeEditorRowController(
     },
     onInputFocus: (column) => editor.focusLine(lineIndex, column),
     onInputBlur: () => editor.focusLine(null),
-    navigateFromEdge: (direction) => {
-      const target = direction === 'up' ? lineIndex - 1 : lineIndex + 1;
-      if (target < 0 || target >= editor.get.lines().length) return false;
-      editor.navigateLine(direction, lineIndex, { keepCaretX: true });
-      return true;
-    },
+    navigateFromEdge: (direction) =>
+      editor.navigateLine(direction, lineIndex, { keepCaretX: true }),
     onSelectionChange: (column, input) => {
       if (column === 'source') editor.setTextSelection(getSelectedTextIn(input));
       if (editor.get.focusedColumn() !== column) return;

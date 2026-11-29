@@ -590,7 +590,7 @@ export default function Waveform({
             color={ThemeColors.TEXT}
             icon={TIcon.BACKWARD}
             disabled={!canShiftEarlier || isBusy}
-            onClick={() => editor.shiftAllLinesEarlier(timeAdjustmentStep)}
+            onClick={() => editor.shiftAllLines('earlier')}
           />
         </Tooltip>
       </ShiftButtonSlot>
@@ -609,7 +609,7 @@ export default function Waveform({
             color={ThemeColors.TEXT}
             icon={TIcon.FORWARD}
             disabled={!canShiftLater || isBusy}
-            onClick={() => editor.shiftAllLinesLater(timeAdjustmentStep)}
+            onClick={() => editor.shiftAllLines('later')}
           />
         </Tooltip>
       </ShiftButtonSlot>

@@ -28,9 +28,25 @@ type EditorSliceState = {
   // Device preferences, persisted per project (see project/autosave.ts)
   isVideoCollapsed: boolean;
   mode: TEditorMode;
+  // Find & Replace: the search shown in place of the table's lines (not persisted)
+  search: TSearchState;
 };
 
 type TEditorMode = 'edit' | 'translate';
+
+// The columns Find & Replace searches and moves between. The character column is never part of it.
+export type TSearchColumn = 'source' | 'output';
+
+// Its focus is the editor's own (focusedLineIndex/focusedColumn): while it's open the table lists
+// the found lines instead of every line, through the same rows, refs and focus
+type TSearchState = {
+  isOpen: boolean;
+  query: string;
+  replacement: string;
+  // The lines the last query change found, by number. Rebuilt only when the query changes, so a
+  // row stays listed while the user edits it, even once it no longer matches.
+  resultLineNos: number[];
+};
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -139,6 +155,13 @@ function splitLineTimingsInHalf(line: TSubtitleLine): {
 
 // ─── Initial state ────────────────────────────────────────────────────────────
 
+const searchInitialState: TSearchState = {
+  isOpen: false,
+  query: '',
+  replacement: '',
+  resultLineNos: [],
+};
+
 const initialState: EditorSliceState = {
   focusedLineIndex: null,
   focusedColumn: null,
@@ -152,6 +175,7 @@ const initialState: EditorSliceState = {
   frozenLineNumbers: [],
   isVideoCollapsed: false,
   mode: 'translate',
+  search: searchInitialState,
 };
 
 // ─── Slice ────────────────────────────────────────────────────────────────────
@@ -290,19 +314,18 @@ const editorSlice = createSlice({
       }
       state.characterPool = state.characterPool.filter((entry) => entry.name !== name);
     },
-    updateTranslatedText(state, action: PayloadAction<{ lineIndex: number; text: string }>) {
-      const line = state.lines[action.payload.lineIndex];
-      if (line) {
-        addToHistory(state);
-        line.output = action.payload.text;
-      }
-    },
-    updateSourceText(state, action: PayloadAction<{ lineIndex: number; text: string }>) {
-      const line = state.lines[action.payload.lineIndex];
-      if (line) {
-        addToHistory(state);
-        line.input = action.payload.text;
-      }
+    // A line's source or translation text. Internal: editor.updateLineText also auto-marks a
+    // translated line completed
+    lineTextUpdated(
+      state,
+      action: PayloadAction<{ lineIndex: number; text: string; column: 'source' | 'output' }>
+    ) {
+      const { lineIndex, text, column } = action.payload;
+      const line = state.lines[lineIndex];
+      if (!line) return;
+      addToHistory(state);
+      if (column === 'source') line.input = text;
+      else line.output = text;
     },
     setLineCompleted(
       state,
@@ -350,19 +373,23 @@ const editorSlice = createSlice({
       state.lines = renormalizeLineNumbers(newLines);
       state.totalLinesToTranslate = state.lines.length;
     },
-    shiftAllLinesEarlier(state, action: PayloadAction<number>) {
-      const requestedAmount = Math.max(0, action.payload);
+    // Every line by `amount` ms. Earlier stops at zero: the first line never starts before it
+    allLinesShifted(
+      state,
+      action: PayloadAction<{ direction: 'earlier' | 'later'; amount: number }>
+    ) {
+      const { direction } = action.payload;
+      const requestedAmount = Math.max(0, action.payload.amount);
       if (requestedAmount === 0 || state.lines.length === 0) return;
+      if (direction === 'later') {
+        addToHistory(state);
+        state.lines = shiftLines(state.lines, requestedAmount);
+        return;
+      }
       const earliestStartTime = Math.min(...state.lines.map((line) => line.start_time));
       const actualShift = Math.min(requestedAmount, Math.max(0, earliestStartTime));
       addToHistory(state);
       state.lines = shiftLines(state.lines, -actualShift);
-    },
-    shiftAllLinesLater(state, action: PayloadAction<number>) {
-      const requestedAmount = Math.max(0, action.payload);
-      if (requestedAmount === 0) return;
-      addToHistory(state);
-      state.lines = shiftLines(state.lines, requestedAmount);
     },
     lineRemoved(state, action: PayloadAction<number>) {
       addToHistory(state);
@@ -603,6 +630,23 @@ const editorSlice = createSlice({
         }
       }
     },
+    // Find & Replace. No reset on a project change: that can't happen while it's open -- reaching
+    // that UI is a click outside it, which closes and resets it first.
+    searchOpened(state, action: PayloadAction<{ lineNos: number[] }>) {
+      if (state.search.isOpen) return;
+      state.search.isOpen = true;
+      state.search.resultLineNos = action.payload.lineNos;
+    },
+    searchClosed(state) {
+      state.search = searchInitialState;
+    },
+    searchQueryChanged(state, action: PayloadAction<{ query: string; lineNos: number[] }>) {
+      state.search.query = action.payload.query;
+      state.search.resultLineNos = action.payload.lineNos;
+    },
+    setSearchReplacement(state, action: PayloadAction<string>) {
+      state.search.replacement = action.payload;
+    },
     allTranslatedLinesCompleted(state) {
       addToHistory(state);
       state.lines.forEach((line) => {
@@ -643,6 +687,7 @@ const editorSlice = createSlice({
       state.renderEpoch += 1;
       state.textSelection = initialState.textSelection;
       state.frozenLineNumbers = [];
+      state.search = searchInitialState;
     });
   },
   selectors: {
@@ -662,6 +707,14 @@ const editorSlice = createSlice({
     selectEditorMode: (state) => state.mode,
     selectIsEditMode: (state) => state.mode === 'edit',
     selectFrozenLineNumbers: (state) => state.frozenLineNumbers,
+    // Find & Replace
+    selectIsSearchOpen: (state) => state.search.isOpen,
+    selectSearchQuery: (state) => state.search.query,
+    selectSearchReplacement: (state) => state.search.replacement,
+    selectSearchResultLineNos: (state) => state.search.resultLineNos,
+    // Replacing is on whenever there's something to replace with
+    selectCanReplace: (state) => state.search.replacement !== '',
+    selectCanReplaceAll: (state) => state.search.replacement !== '' && state.search.query !== '',
   },
 });
 
@@ -680,14 +733,12 @@ export const {
   renameCharacter,
   splitCharacter,
   removeCharacter,
-  updateTranslatedText,
-  updateSourceText,
+  lineTextUpdated,
   setLineCompleted,
   linesMerged,
   lineInserted,
   lineSplit,
-  shiftAllLinesEarlier,
-  shiftAllLinesLater,
+  allLinesShifted,
   lineRemoved,
   setTotalLinesToTranslate,
   clearFileData,
@@ -697,6 +748,11 @@ export const {
   allSourceCopiedToOutput,
   allTranslatedLinesCompleted,
   textReplacedInLines,
+  // Find & Replace
+  searchOpened,
+  searchClosed,
+  searchQueryChanged,
+  setSearchReplacement,
   // Character pool
   setCharacterPool,
   // Device preferences
@@ -721,7 +777,29 @@ export const {
   selectEditorMode,
   selectIsEditMode,
   selectFrozenLineNumbers,
+  selectIsSearchOpen,
+  selectSearchQuery,
+  selectSearchReplacement,
+  selectCanReplace,
+  selectCanReplaceAll,
 } = editorSlice.selectors;
+
+// Find & Replace's listed lines, in project order: the found line numbers that still exist (a line
+// merged or removed since, by undo for instance, drops out)
+export const selectSearchResultLines = createSelector(
+  [editorSlice.selectors.selectSearchResultLineNos, selectLines],
+  (lineNos, lines) => {
+    const found = new Set(lineNos);
+    return lines.filter((line) => found.has(line.line_no));
+  }
+);
+
+// The lines the table lists: Find & Replace's results while it's open, every line otherwise. Row
+// navigation walks this list.
+export const selectDisplayedLines = createSelector(
+  [selectIsSearchOpen, selectSearchResultLines, selectLines],
+  (isSearchOpen, resultLines, lines) => (isSearchOpen ? resultLines : lines)
+);
 
 const NO_TIMING_ISSUES: boolean[] = [];
 

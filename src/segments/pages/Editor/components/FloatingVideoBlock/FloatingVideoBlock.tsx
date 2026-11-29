@@ -1,6 +1,6 @@
 import { media } from '@src/services/media';
 import { settings } from '@src/services/settings';
-import { editor, findReplace } from '@src/services/project';
+import { editor } from '@src/services/project';
 import { TScreenSize } from '@src/theme/types';
 import { useAppSelectors } from '@store/hooks';
 import { RefObject, useEffect, useRef } from 'react';
@@ -10,6 +10,7 @@ import VideoPlayer from '../VideoPlayer/VideoPlayer';
 import type { VirtualizedListHandle } from '../VirtualizedList/VirtualizedList';
 import Waveform from '../Waveform/Waveform';
 import { EditorTableHeader } from '../WorkTable/EditorTableHeader';
+import { SearchHeader } from '../Search/SearchHeader';
 import { CSSVar } from '@src/theme/utils';
 
 const VideoBlock = styled.div`
@@ -42,6 +43,11 @@ const VideoBlock = styled.div`
   &.isLargeScreen::before {
     mask-image: ${CSSVar('mainTableHeaderMask')};
   }
+  /* Find & Replace's fields: above everything in the rows (their line numbers sit at 5), so a
+     press on them never reaches a row scrolled under them */
+  &.isSearchOpen {
+    z-index: 6;
+  }
 `;
 
 const OverflowContainer = styled.div`
@@ -57,13 +63,17 @@ const estimatedRowHeight = 100;
 type FloatingVideoBlockProps = {
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   virtualizedListRef: RefObject<VirtualizedListHandle | null>;
+  /** The focused line's index in the listed lines (-1 when none), for scrolling it into view */
   focusedItemIndex: number;
+  /** The focused line's index in the project, for the waveform, which shows every line */
+  focusedLineIndex: number | null;
 };
 
 export default function FloatingVideoBlock({
   scrollContainerRef,
   virtualizedListRef,
   focusedItemIndex,
+  focusedLineIndex,
 }: FloatingVideoBlockProps) {
   const [
     isSmallScreen,
@@ -74,7 +84,7 @@ export default function FloatingVideoBlock({
     videoFilePath,
     timelineDurationMs,
     waveformPeaks,
-    isFindReplaceOpen,
+    isSearchOpen,
   ] = useAppSelectors(
     settings.selectIsSmallScreen,
     media.selectActiveLineIndex,
@@ -84,7 +94,7 @@ export default function FloatingVideoBlock({
     media.selectVideoFilePath,
     editor.selectTimelineDurationMs,
     media.selectWaveformPeaks,
-    findReplace.selectIsOpen
+    editor.selectIsSearchOpen
   );
   const isLargeScreen = screenSize !== TScreenSize.SMALL;
   // Without a video the player shows only its control bar, as if collapsed
@@ -218,7 +228,7 @@ export default function FloatingVideoBlock({
   }, [isCollapsed, scrollContainerRef]);
 
   return (
-    <VideoBlock ref={videoContainerRef} className={classNames({ isLargeScreen })}>
+    <VideoBlock ref={videoContainerRef} className={classNames({ isLargeScreen, isSearchOpen })}>
       {isSmallScreen && (
         <>
           {/* Always there: an empty player (whose control bar picks a video) and a flat waveform until
@@ -231,7 +241,7 @@ export default function FloatingVideoBlock({
             peaks={waveformPeaks}
             videoDurationMs={timelineDurationMs}
             activeLineIndex={activeLineIndex}
-            focusedLineIndex={focusedItemIndex >= 0 ? focusedItemIndex : null}
+            focusedLineIndex={focusedLineIndex}
             translationLines={translationLines}
             onLineTimingChange={(lineIndex, startTime, endTime) => {
               editor.updateLineTiming({ lineIndex, startTime, endTime });
@@ -239,13 +249,12 @@ export default function FloatingVideoBlock({
           />
         </>
       )}
-      {/* Not rendered at all under Find & Replace, which shows its own read-only copy: hiding it
-          alone left it reachable (its selects still took clicks through the overlay) */}
-      {!isFindReplaceOpen && (
-        <OverflowContainer>
-          <EditorTableHeader />
-        </OverflowContainer>
-      )}
+      {/* Find & Replace's fields over a read-only header: the table lists its results, and the
+          header's mode and column controls would act on the whole table */}
+      {isSearchOpen && <SearchHeader areaRef={scrollContainerRef} />}
+      <OverflowContainer>
+        <EditorTableHeader readOnly={isSearchOpen} />
+      </OverflowContainer>
     </VideoBlock>
   );
 }

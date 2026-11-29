@@ -1,0 +1,117 @@
+import { modal } from '@src/services/modal';
+import { editor } from '@src/services/project';
+import { CSSVar } from '@src/theme/utils';
+import { useAppSelectors } from '@store/hooks';
+import Button from '@ui-toolkit/Button/Button';
+import { TIcon } from '@ui-toolkit/Icon/icons';
+import TextInput from '@ui-toolkit/TextInput';
+import Tooltip, { TooltipSimple } from '@ui-toolkit/Tooltip';
+import { type RefObject, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import styled from 'styled-components';
+
+// The search and replace fields, at the top of the table's floating block (FloatingVideoBlock)
+// while Find & Replace is open, above its read-only table header
+const Header = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: ${CSSVar('size10')};
+  padding: ${CSSVar('size4')} ${CSSVar('size6')} ${CSSVar('size4')};
+`;
+
+const QueryField = styled.div`
+  flex: 1 1 200px;
+  display: flex;
+  min-width: 0;
+
+  > * {
+    flex: 1 1 auto;
+  }
+`;
+
+type TSearchHeaderProps = {
+  /** The table area: a press inside it never closes Find & Replace */
+  areaRef: RefObject<HTMLElement | null>;
+};
+
+/** Mounted only while Find & Replace is open: its fields, and the listeners that close it. */
+export function SearchHeader({ areaRef }: TSearchHeaderProps) {
+  const { t } = useTranslation('editor');
+  const [query, replacement, canReplaceAll] = useAppSelectors(
+    editor.selectSearchQuery,
+    editor.selectSearchReplacement,
+    editor.selectCanReplaceAll
+  );
+
+  // Esc closes it whatever has focus: in the capture phase on window, ahead of every other
+  // listener (an input, the character selector or a zone that would otherwise take the key)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      editor.closeSearch({ restoreFocus: true });
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, []);
+
+  // A press anywhere outside the table area closes it, leaving focus wherever that press put it. A
+  // dialog window on top is not "outside": it belongs to something running here.
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const area = areaRef.current;
+      if (!area) return;
+      // Inside by the event's path, taken when it was dispatched (so it still counts if the target
+      // is gone from the DOM by now), or by where the press landed: a press on the area itself is
+      // never "outside", whatever element the browser hit-tested it to
+      if (event.composedPath().includes(area)) return;
+      const rect = area.getBoundingClientRect();
+      if (
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom
+      )
+        return;
+      // The editor controls' Find & Replace buttons act on it themselves
+      if ((event.target as Element).closest?.('[data-search-control]')) return;
+      if (modal.get.isOpen()) return;
+      editor.closeSearch();
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
+  }, [areaRef]);
+
+  return (
+    <Header>
+      <QueryField>
+        <TextInput
+          ref={(el: HTMLInputElement | null) => editor.registerSearchHeaderInput('query', el)}
+          aria-label={t('findReplace.searchLabel')}
+          placeholder={t('findReplace.searchLabel')}
+          value={query}
+          onChange={(event) => editor.setSearchQuery(event.currentTarget.value)}
+        />
+      </QueryField>
+      <QueryField>
+        <TextInput
+          ref={(el: HTMLInputElement | null) => editor.registerSearchHeaderInput('replacement', el)}
+          aria-label={t('findReplace.replaceLabel')}
+          placeholder={t('findReplace.replaceLabel')}
+          value={replacement}
+          onChange={(event) => editor.setSearchReplacement(event.currentTarget.value)}
+        />
+      </QueryField>
+      <Tooltip label={<TooltipSimple>{t('findReplace.replaceAll')}</TooltipSimple>}>
+        <Button
+          icon={TIcon.REPLACE_ALL}
+          aria-label={t('findReplace.replaceAll')}
+          disabled={!canReplaceAll}
+          onClick={() => editor.replaceAllSearchMatches()}
+        />
+      </Tooltip>
+    </Header>
+  );
+}

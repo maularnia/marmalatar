@@ -1,7 +1,7 @@
 import KeystrokeZone, {
   KeystrokeZoneContext,
 } from '@src/layout/components/KeystrokeZone/KeystrokeZone';
-import { editor, findReplace } from '@src/services/project';
+import { editor } from '@src/services/project';
 import { focusContentEditableToEnd } from '@src/utils/contentEditable';
 import { ai } from '@src/services/ai';
 import { glossaries } from '@src/services/glossary';
@@ -482,14 +482,14 @@ function EditorShortcuts() {
     });
   };
 
-  // Shortcuts acting on the main table's focused line, or on the table as a whole: off while Find
-  // & Replace covers it. The table isn't visible then, and the overlay keeps its own focus.
+  // Shortcuts acting on the focused line's neighbours or the project as a whole: off while Find &
+  // Replace lists only its results in the table.
   const useTableKeystroke = (
     keystroke: Parameters<typeof useAppKeystroke>[0],
     action: (event: KeyboardEvent) => void
   ) => {
     useGuardedKeystroke(keystroke, (event) => {
-      if (findReplace.get.isOpen()) return;
+      if (editor.get.isSearchOpen()) return;
       action(event);
     });
   };
@@ -618,43 +618,20 @@ function EditorShortcuts() {
   useTableKeystroke('deleteLineDelete', handleDeleteLineKeystroke);
 
   useGuardedKeystroke('focusCharacterSelector', () => {
-    // Find & Replace moves between source and output only, across the character column
-    if (findReplace.get.isOpen()) {
-      findReplace.switchColumn('left');
-      return;
-    }
-    const lineIndex = getKeystrokeLineIndex();
-    const focusedColumn = editor.get.focusedColumn();
-    if (focusedColumn === 'source') return;
-    const target = focusedColumn === 'character' ? 'source' : 'character';
-    editor.switchColumn(target, lineIndex);
+    editor.switchColumn('left');
   });
 
   useGuardedKeystroke('focusTranslationInput', () => {
-    if (findReplace.get.isOpen()) {
-      findReplace.switchColumn('right');
-      return;
-    }
-    const lineIndex = getKeystrokeLineIndex();
-    const focusedColumn = editor.get.focusedColumn();
-    const target = focusedColumn === 'source' ? 'character' : 'output';
-    editor.switchColumn(target, lineIndex);
+    editor.switchColumn('right');
   });
 
+  // While Find & Replace is open, these move between its results: navigateLine walks the listed lines
   useGuardedKeystroke('moveToPreviousLine', () => {
-    if (findReplace.get.isOpen()) {
-      findReplace.navigateResult('up');
-      return;
-    }
     const lineIndex = getKeystrokeLineIndex();
     editor.navigateLine('up', lineIndex);
   });
 
   useGuardedKeystroke('moveToNextLine', () => {
-    if (findReplace.get.isOpen()) {
-      findReplace.navigateResult('down');
-      return;
-    }
     const lineIndex = getKeystrokeLineIndex();
     editor.navigateLine('down', lineIndex);
   });
@@ -733,12 +710,12 @@ function EditorShortcuts() {
 
   useGuardedKeystroke('openFind', (event) => {
     event.preventDefault();
-    findReplace.open({ replace: false });
+    editor.openSearch({ replace: false });
   });
 
   useGuardedKeystroke('openReplace', (event) => {
     event.preventDefault();
-    findReplace.open({ replace: true });
+    editor.openSearch({ replace: true });
   });
 
   return null;

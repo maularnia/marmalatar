@@ -47,6 +47,7 @@ import {
   selectAllContentEditable,
   setCaretAtX,
 } from '@src/utils/contentEditable';
+import { findMatches } from '@utils/findMatches';
 import { media } from '@src/services/media';
 import { Service } from '@src/services/Service';
 import { settings } from '@src/services/settings';
@@ -73,10 +74,21 @@ import {
   setFocusedColumn,
   setFocusedLineIndex,
   setLineCompleted,
-  shiftAllLinesEarlier,
-  shiftAllLinesLater,
+  allLinesShifted,
   updateLineTiming,
-  updateTranslatedText,
+  lineTextUpdated,
+  searchClosed,
+  searchOpened,
+  searchQueryChanged,
+  selectCanReplace,
+  selectCanReplaceAll,
+  selectDisplayedLines,
+  selectSearchQuery,
+  selectSearchReplacement,
+  selectSearchResultLines,
+  selectIsSearchOpen,
+  textReplacedInLines,
+  type TSearchColumn,
 } from './slice';
 
 // The editor service's operations. They read their own state with Service.select(localSelector), not the
@@ -169,7 +181,7 @@ function setFocusedLine(lineIndex: number | null): void {
 }
 
 // The column the current mode edits: edit mode hides the output column.
-const modeColumn = (): TInputColumn => (Service.select(selectIsEditMode) ? 'source' : 'output');
+const modeColumn = (): TSearchColumn => (Service.select(selectIsEditMode) ? 'source' : 'output');
 
 /** Makes a line (and column) the focused one, moving DOM focus to its input unless the input
  * already has it. `column` defaults to the one the current mode edits (source in edit mode, output
@@ -216,9 +228,8 @@ export function focusLine(
 }
 
 // Moves DOM focus into a line's input: the caret at the end of a text column (or all of it
-// selected), and the input scrolled into view. Also used by Find & Replace (../findReplace), whose
-// rows are the same inputs in its own registry; not on the facade.
-export function focusInput(
+// selected), and the input scrolled into view.
+function focusInput(
   el: HTMLElement,
   column: TInputColumn,
   selectAll: boolean,
@@ -297,14 +308,40 @@ function refocusLineAfterRender(lineIndex: number, column?: TInputColumn): void 
   });
 }
 
-export function switchColumn(targetColumn: TInputColumn, lineIndex: number | null): void {
-  if (lineIndex == null) {
-    if (lines().length === 0) return;
-    focusLine(0, targetColumn);
+// The column left/right of the focused one, or null when there's none to go to. The table steps
+// through source, character and output (left stops at the source). Find & Replace moves between
+// source and output only, straight across the character column, and edit mode lists only the
+// source there.
+function getSwitchTargetColumn(
+  direction: 'left' | 'right',
+  focusedColumn: TInputColumn | null
+): TInputColumn | null {
+  if (Service.select(selectIsSearchOpen)) {
+    if (Service.select(selectIsEditMode)) return null;
+    return direction === 'left' ? 'source' : 'output';
+  }
+  if (direction === 'left') {
+    if (focusedColumn === 'source') return null;
+    return focusedColumn === 'character' ? 'source' : 'character';
+  }
+  return focusedColumn === 'source' ? 'character' : 'output';
+}
+
+/** Moves focus to the column left/right of the focused one, on the focused line. Without a focused
+ * listed line it goes to the first listed one. In the table it only acts while a column has focus;
+ * Find & Replace also acts from its header fields, picking up its focused result. */
+export function switchColumn(direction: 'left' | 'right'): void {
+  const focusedColumn = Service.select(selectFocusedColumn);
+  const target = getSwitchTargetColumn(direction, focusedColumn);
+  if (!target) return;
+  const displayed = displayedLineIndices();
+  const focusedLineIndex = Service.select(selectFocusedLineIndex);
+  if (focusedLineIndex === null || !displayed.includes(focusedLineIndex)) {
+    if (displayed.length > 0) focusLine(displayed[0], target);
     return;
   }
-  if (!Service.select(selectFocusedColumn)) return;
-  focusLine(lineIndex, targetColumn);
+  if (!focusedColumn && !Service.select(selectIsSearchOpen)) return;
+  focusLine(focusedLineIndex, target);
 }
 
 function hasSelectedTextInElement(element: HTMLElement): boolean {
@@ -319,26 +356,39 @@ function hasSelectedTextInElement(element: HTMLElement): boolean {
 // Where the caret goes in a text input entered by moving between lines: its x, on which line
 export type TCaretEntry = { x: number; line: 'first' | 'last' };
 
-/** Moves to the same input of the previous/next line. `keepCaretX` (the arrow keys at an input's
- * edge) lands the caret at the same x, on the line nearest the one left; otherwise (alt+arrows) it
- * goes to the end, or selects everything when the output had a selection. */
+// Project indices of the lines the table lists (Find & Replace's results while it's open)
+function displayedLineIndices(): number[] {
+  const displayed = Service.select(selectDisplayedLines);
+  const all = lines();
+  if (displayed === all) return all.map((_, index) => index);
+  const indexByLine = new Map(all.map((line, index) => [line, index]));
+  return displayed.flatMap((line) => indexByLine.get(line) ?? []);
+}
+
+/** Moves to the same input of the previous/next listed line -- with Find & Replace open, the
+ * previous/next result, not the project's neighbour, which may not be listed. Without a focused
+ * line (or one that isn't listed) it goes to the first listed one. `keepCaretX` (the arrow keys at
+ * an input's edge) lands the caret at the same x, on the line nearest the one left; otherwise
+ * (alt+arrows) it goes to the end, or selects everything when the output had a selection. Returns
+ * whether there was a line to go to. */
 export function navigateLine(
   direction: 'up' | 'down',
   lineIndex: number | null,
   { keepCaretX = false }: { keepCaretX?: boolean } = {}
-): void {
+): boolean {
   const activeElement = (document.activeElement as HTMLElement | null) ?? document.body;
-  const lineCount = lines().length;
+  const displayed = displayedLineIndices();
   const focusedColumn = Service.select(selectFocusedColumn);
   const column = focusedColumn ?? undefined;
-  if (lineIndex == null) {
-    if (lineCount === 0) return;
-    focusLine(0, column);
-    media.seekToLine(0);
-    return;
+  const position = lineIndex == null ? -1 : displayed.indexOf(lineIndex);
+  if (position < 0) {
+    if (displayed.length === 0) return false;
+    focusLine(displayed[0], column);
+    media.seekToLine(displayed[0]);
+    return true;
   }
-  const targetIndex = direction === 'up' ? lineIndex - 1 : lineIndex + 1;
-  if (targetIndex < 0 || targetIndex >= lineCount) return;
+  const targetIndex = displayed[direction === 'up' ? position - 1 : position + 1];
+  if (targetIndex === undefined) return false;
   const caretX = keepCaretX ? getCaretX(activeElement) : null;
   const caretEntry: TCaretEntry | undefined =
     caretX === null ? undefined : { x: caretX, line: direction === 'up' ? 'last' : 'first' };
@@ -346,6 +396,7 @@ export function navigateLine(
     !caretEntry && focusedColumn === 'output' && hasSelectedTextInElement(activeElement);
   focusLine(targetIndex, column, selectAll, caretEntry);
   media.seekToLine(targetIndex);
+  return true;
 }
 
 export function playFocusedLine(): void {
@@ -357,11 +408,32 @@ export function playFocusedLine(): void {
 
 // ── Line edits ───────────────────────────────────────────────────────────────
 
+/** Sets a line's source or translation text. A translation also marks the line completed (or not,
+ * once emptied) when the setting asks for it -- never in edit mode, which has no translation
+ * column. The marking stays out of the undo history: undoing the text is one step. */
+export function updateLineText({
+  lineIndex,
+  text,
+  column,
+}: {
+  lineIndex: number;
+  text: string;
+  column: 'source' | 'output';
+}): void {
+  Service.dispatch(lineTextUpdated({ lineIndex, text, column }));
+  if (
+    column === 'output' &&
+    settings.get.autoMarkLinesCompleted() &&
+    !Service.select(selectIsEditMode)
+  ) {
+    Service.dispatch(setLineCompleted({ lineIndex, completed: Boolean(text), skipHistory: true }));
+  }
+}
+
 export async function copySourceToOutput(lineIndex: number): Promise<void> {
   if (Service.select(selectIsEditMode)) return;
   const line = lines()[lineIndex];
   if (!line) return;
-  const autoMarkLinesCompleted = settings.get.autoMarkLinesCompleted();
   if (line.output?.trim()) {
     let confirmed: boolean;
     try {
@@ -381,11 +453,7 @@ export async function copySourceToOutput(lineIndex: number): Promise<void> {
       return;
     }
   }
-  Service.dispatch(updateTranslatedText({ lineIndex, text: line.input ?? '' }));
-  if (autoMarkLinesCompleted)
-    Service.dispatch(
-      setLineCompleted({ lineIndex, completed: Boolean(line.input), skipHistory: true })
-    );
+  updateLineText({ lineIndex, text: line.input ?? '', column: 'output' });
   focusLine(lineIndex, 'output', true);
   toast.push(makeTextCopiedMessage());
 }
@@ -521,9 +589,9 @@ export function adjustEntryTime(lineIndex: number, direction: TTimeDirection): v
   Service.dispatch(updateLineTiming({ lineIndex, startTime, endTime }));
 }
 
+/** Shifts every line earlier or later by the time adjustment step (earlier stops at zero). */
 export function shiftAllLines(direction: TTimeDirection): void {
-  const step = settings.get.timeAdjustmentStep();
-  Service.dispatch(direction === 'earlier' ? shiftAllLinesEarlier(step) : shiftAllLinesLater(step));
+  Service.dispatch(allLinesShifted({ direction, amount: settings.get.timeAdjustmentStep() }));
 }
 
 // ── History ──────────────────────────────────────────────────────────────────
@@ -703,4 +771,137 @@ export async function saveCharacterName(from: string, to: string): Promise<boole
   if (target && !(await confirmMergeCharacters(from, name, target.color))) return false;
   Service.dispatch(renameCharacter({ from, to: name }));
   return true;
+}
+
+// ── Find & Replace ───────────────────────────────────────────────────────────
+
+// Find & Replace lists the lines it finds in place of every line: the same table, rows, input
+// registry and focus as the editor, so its rows are focused and navigated by focusLine and
+// navigateLine (which walk the listed lines). What's its own is the search and the header inputs.
+// Lines are edited through the editor's reducers, so every change lands in the same undo history.
+
+/** The columns searched and replaced in: the ones the current mode shows (edit mode hides the
+ * output column). */
+function getSearchColumns(): TSearchColumn[] {
+  return Service.select(selectIsEditMode) ? ['source'] : ['source', 'output'];
+}
+
+const columnText = (line: TSubtitleLine, column: TSearchColumn): string =>
+  (column === 'source' ? line.input : line.output) ?? '';
+
+// Every line with the query in a searched column, or every line for an empty query
+function findResultLineNos(query: string): number[] {
+  const columns = getSearchColumns();
+  return lines()
+    .filter(
+      (line) =>
+        !query || columns.some((column) => findMatches(columnText(line, column), query).length)
+    )
+    .map((line) => line.line_no);
+}
+
+type THeaderInput = 'query' | 'replacement';
+
+const headerInputs: Record<THeaderInput, HTMLInputElement | null> = {
+  query: null,
+  replacement: null,
+};
+// Opening asks for an input that mounts with the header: focused once it registers
+let pendingHeaderFocus: THeaderInput | null = null;
+
+export function registerSearchHeaderInput(kind: THeaderInput, el: HTMLInputElement | null): void {
+  headerInputs[kind] = el;
+  if (el && pendingHeaderFocus === kind) {
+    pendingHeaderFocus = null;
+    el.focus();
+  }
+}
+
+export function focusSearchHeaderInput(kind: THeaderInput): void {
+  const el = headerInputs[kind];
+  if (!el) {
+    pendingHeaderFocus = kind;
+    return;
+  }
+  pendingHeaderFocus = null;
+  el.focus();
+  el.select();
+}
+
+// The text selected in the page (a line's text, typically), as a query: null when nothing is
+// selected, it's only whitespace, or it spans lines -- the query field holds a single line
+function getSelectedQuery(): string | null {
+  const text = window.getSelection()?.toString() ?? '';
+  if (!text.trim() || text.includes('\n')) return null;
+  return text;
+}
+
+/** Opens Find & Replace searching for the selected text if there is any (every line is listed
+ * otherwise), with focus in the query input -- or, for `replace: true` (ctrl+r), in the
+ * replacement input. While already open it does the same, keeping the query and results unless a
+ * selection replaces them. */
+export function openSearch({ replace }: { replace: boolean }): void {
+  // Read before anything moves focus, which would drop the selection
+  const selectedQuery = getSelectedQuery();
+  const wasOpen = Service.select(selectIsSearchOpen);
+  Service.dispatch(searchOpened({ lineNos: wasOpen ? [] : findResultLineNos('') }));
+  if (selectedQuery !== null) setSearchQuery(selectedQuery);
+  if (!wasOpen) media.pause();
+  focusSearchHeaderInput(replace ? 'replacement' : 'query');
+}
+
+/** Closes Find & Replace and resets it, the table listing every line again. `restoreFocus` puts
+ * focus back on the focused line (the result the user was on, scrolled to, with the video seeked
+ * there) -- not wanted when it closes because the user clicked elsewhere, which already moved
+ * focus where they wanted it. */
+export function closeSearch({ restoreFocus = false }: { restoreFocus?: boolean } = {}): void {
+  if (!Service.select(selectIsSearchOpen)) return;
+  pendingHeaderFocus = null;
+  Service.dispatch(searchClosed());
+  if (!restoreFocus) return;
+  // The table lists every line again from the next render: the line's row may only mount then
+  requestAnimationFrame(() => {
+    if (!focusEditor()) return;
+    const focusedLineIndex = Service.select(selectFocusedLineIndex);
+    if (focusedLineIndex !== null) media.seekToLine(focusedLineIndex);
+  });
+}
+
+/** Runs the search: the only place the result list is rebuilt, so edits made to the listed rows
+ * never add or remove rows -- only a new query does. */
+export function setSearchQuery(query: string): void {
+  Service.dispatch(searchQueryChanged({ query, lineNos: findResultLineNos(query) }));
+}
+
+/** Replaces one highlighted match (the range is in the line's current text) with the replacement.
+ * Only while there is a replacement. */
+export function replaceSearchMatch(
+  lineNo: number,
+  column: TSearchColumn,
+  start: number,
+  end: number
+): void {
+  if (!Service.select(selectCanReplace)) return;
+  const lineIndex = lines().findIndex((line) => line.line_no === lineNo);
+  if (lineIndex < 0) return;
+  const text = columnText(lines()[lineIndex], column);
+  const replacement = Service.select(selectSearchReplacement);
+  updateLineText({
+    lineIndex,
+    column,
+    text: text.slice(0, start) + replacement + text.slice(end),
+  });
+}
+
+/** Replaces every match in the listed rows -- exactly what the user sees -- as one undo step. */
+export function replaceAllSearchMatches(): void {
+  if (!Service.select(selectCanReplaceAll)) return;
+  Service.dispatch(
+    textReplacedInLines({
+      lineNos: Service.select(selectSearchResultLines).map((line) => line.line_no),
+      query: Service.select(selectSearchQuery),
+      replacement: Service.select(selectSearchReplacement),
+      columns: getSearchColumns(),
+    })
+  );
 }

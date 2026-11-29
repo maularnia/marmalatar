@@ -1,7 +1,7 @@
 import { media } from '@src/services/media';
 import { settings } from '@src/services/settings';
 import { KeystrokeZoneContext } from '@src/layout/components/KeystrokeZone/KeystrokeZone';
-import { editor, findReplace, projects } from '@src/services/project';
+import { editor, projects } from '@src/services/project';
 import { TShade } from '@src/theme/definitions';
 import { CSSColor, CSSVar, ThemeColors } from '@src/theme/utils';
 import P from '@src/toolkit/P';
@@ -29,7 +29,7 @@ import VirtualizedList, {
 } from './components/VirtualizedList/VirtualizedList';
 import EditorTableLine from './components/WorkTable/WorkTableLine/EditorTableLine';
 import { makeEditorRowController } from './components/WorkTable/WorkTableLine/editorRowController';
-import { FindReplaceOverlay } from './components/FindReplace/FindReplaceOverlay';
+import { useSearchRowProps } from './components/Search/useSearchRowProps';
 import { FocusedLinePanel } from './components/WorkTable/WorkTableLine/FocusedLinePanel';
 import { type TLineRowState, useLineFingerprint } from './hooks/useLineFingerprint';
 import { useMergeCandidateLines } from './hooks/useMergeCandidateLines';
@@ -79,14 +79,16 @@ const EditorArea = styled.main`
      grows into free space (EditorLayout.tsx) */
 `;
 
-// While Find & Replace is open the table stays mounted under it -- rows, refs, focused line and
-// the small screens' video all kept -- but out of sight and out of the tab order
-const HIDDEN_STYLE: CSSProperties = { visibility: 'hidden' };
-
 const Root = styled.div`
   position: relative;
   display: flex;
   flex-direction: column;
+`;
+
+const EmptyMessage = styled(P)`
+  padding: ${CSSVar('size18')} 0;
+  text-align: center;
+  color: ${CSSColor(ThemeColors.TEXT, TShade.DEFAULT, 60)};
 `;
 
 const NavigationHint = styled(P)`
@@ -140,33 +142,69 @@ const isSameGeometry = (a: TTrackedGeometry, b: TTrackedGeometry) =>
   );
 export default function Editor() {
   const { t } = useTranslation('tooltips');
+  const { t: tEditor } = useTranslation('editor');
   const [
     focusedLineIndex,
     isSmallScreen,
     isEditMode,
     renderEpoch,
     translationLines,
+    displayedLines,
     frozenLineNumbers,
     characterOptions,
     tempo,
     timingIssues,
-    isFindReplaceOpen,
+    isSearchOpen,
+    searchQuery,
   ] = useAppSelectors(
     editor.selectFocusedLineIndex,
     settings.selectIsSmallScreen,
     editor.selectIsEditMode,
     editor.selectRenderEpoch,
     editor.selectLines,
+    editor.selectDisplayedLines,
     editor.selectFrozenLineNumbers,
     editor.selectCharacterPool,
     projects.selectTempo,
     editor.selectTempoTimingIssues,
-    findReplace.selectIsOpen
+    editor.selectIsSearchOpen,
+    editor.selectSearchQuery
   );
   const { zoneRef } = use(KeystrokeZoneContext);
-  const focusedItemIndex = focusedLineIndex ?? -1;
+  const searchRows = useSearchRowProps();
+
+  // The list shows displayedLines (Find & Replace's results while it's open, every line otherwise),
+  // so list positions and project indices differ while it's open. Rows keep their project index
+  // (focus, refs and edits are the editor's); the list is driven by the position.
+  const lineIndexByLine = useMemo(
+    () => new Map(translationLines.map((line, index) => [line, index])),
+    [translationLines]
+  );
+  const focusedItemIndex = useMemo(() => {
+    if (focusedLineIndex == null) return -1;
+    if (displayedLines === translationLines) return focusedLineIndex;
+    const focusedLine = translationLines[focusedLineIndex];
+    return focusedLine ? displayedLines.indexOf(focusedLine) : -1;
+  }, [focusedLineIndex, displayedLines, translationLines]);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Find & Replace lists its results from the top, and each new query starts there again; closing
+  // puts the table back where it was (focus restoring, if asked, follows on the next frame)
+  const scrollTopBeforeSearchRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    if (isSearchOpen) {
+      scrollTopBeforeSearchRef.current ??= container.scrollTop;
+      container.scrollTop = 0;
+      return;
+    }
+    if (scrollTopBeforeSearchRef.current !== null) {
+      container.scrollTop = scrollTopBeforeSearchRef.current;
+      scrollTopBeforeSearchRef.current = null;
+    }
+  }, [isSearchOpen, searchQuery]);
 
   // Arriving at /workspace by any route grabs focus for the editor: the last focused line, or the
   // first one, focused as soon as its row mounts (same "steal focus on render" hook the static pages
@@ -186,7 +224,7 @@ export default function Editor() {
   /** Virtualization **/
   const virtualizedListRef = useRef<VirtualizedListHandle>(null);
   const { getCached, setCached } = useRenderCache<TSubtitleLine, number, ReactElement>(
-    translationLines,
+    displayedLines,
     (line) => line.line_no
   );
 
@@ -210,23 +248,28 @@ export default function Editor() {
         : null;
     const next: TTrackedGeometry = {
       focused: at(focusedItemIndex),
-      candidates: [...mergeCandidateLines].flatMap((index) => {
-        const candidate = at(index);
-        if (!candidate) return [];
-        return [{ direction: index < focusedItemIndex ? 'up' : 'down', geometry: candidate }];
-      }),
+      // Merge candidates are project neighbours: not shown over Find & Replace's results
+      candidates: isSearchOpen
+        ? []
+        : [...mergeCandidateLines].flatMap((index) => {
+            const candidate = at(index);
+            if (!candidate) return [];
+            return [{ direction: index < focusedItemIndex ? 'up' : 'down', geometry: candidate }];
+          }),
     };
     setGeometry((previous) => (isSameGeometry(previous, next) ? previous : next));
-  }, [focusedItemIndex, mergeCandidateLines]);
-  useLayoutEffect(syncLineGeometry, [syncLineGeometry, translationLines, renderEpoch]);
+  }, [focusedItemIndex, mergeCandidateLines, isSearchOpen]);
+  useLayoutEffect(syncLineGeometry, [syncLineGeometry, displayedLines, renderEpoch]);
 
   // The focused backdrop's border follows the focused line's own state: red while it breaks a
-  // tempo limit (the same check its row makes), none while it's frozen
+  // tempo limit (the same check its row makes; Find & Replace's rows make none), none while it's
+  // frozen
   const focusedLine = focusedLineIndex != null ? translationLines[focusedLineIndex] : undefined;
   const isFocusedFrozen = focusedLine ? frozenLineNumbers.includes(focusedLine.line_no) : false;
   const isFocusedTempoFailed =
     focusedLine != null &&
     focusedLineIndex != null &&
+    !isSearchOpen &&
     tempo.enabled &&
     (Boolean(timingIssues[focusedLineIndex]) ||
       !passesTempo(
@@ -239,7 +282,7 @@ export default function Editor() {
   // A row's data: rendered as the row's props and fingerprinted for the render cache (and for the
   // list, which re-measures a row when its fingerprint changes), from one place
   const buildRowState = (line: TSubtitleLine): TLineRowState => {
-    const lineIndex = translationLines.indexOf(line);
+    const lineIndex = lineIndexByLine.get(line) ?? -1;
     return {
       lineIndex,
       lineNo: line.line_no,
@@ -253,10 +296,16 @@ export default function Editor() {
     };
   };
 
+  // The row's own fingerprint, plus what Find & Replace adds to it while open
+  const getRowFingerprint = (row: TLineRowState) =>
+    searchRows.fingerprint
+      ? `${getLineFingerprint(row)}::${searchRows.fingerprint}`
+      : getLineFingerprint(row);
+
   const renderVirtualizedLine = (line: TSubtitleLine, onMeasure: (height: number) => void) => {
     const row = buildRowState(line);
     const { lineIndex } = row;
-    const fingerprint = getLineFingerprint(row);
+    const fingerprint = getRowFingerprint(row);
 
     const cached = getCached(line.line_no, fingerprint);
     if (cached) {
@@ -267,6 +316,7 @@ export default function Editor() {
       <EditorTableLine
         key={lineIndex}
         {...row}
+        {...searchRows.getRowProps?.(row)}
         onMeasure={onMeasure}
         controller={makeEditorRowController(lineIndex, zoneRef)}
         characterOptions={characterOptions}
@@ -277,13 +327,8 @@ export default function Editor() {
         onCharacterChange={(character) =>
           editor.updateTranslationCharacter({ lineIndex, character })
         }
-        onOutputTextChange={(text) => {
-          editor.updateTranslatedText({ lineIndex, text });
-          // Auto-marking follows the translation column: never in edit mode
-          if (settings.get.autoMarkLinesCompleted() && !editor.get.isEditMode())
-            editor.setLineCompleted({ lineIndex, completed: Boolean(text), skipHistory: true });
-        }}
-        onSourceTextChange={(text) => editor.updateSourceText({ lineIndex, text })}
+        onOutputTextChange={(text) => editor.updateLineText({ lineIndex, text, column: 'output' })}
+        onSourceTextChange={(text) => editor.updateLineText({ lineIndex, text, column: 'source' })}
       />
     );
 
@@ -301,7 +346,6 @@ export default function Editor() {
           {
             '--current-grid-template': columnTemplate,
             '--line-number-width': lineNumberWidth(translationLines.length),
-            ...(isFindReplaceOpen ? HIDDEN_STYLE : undefined),
           } as CSSProperties
         }
       >
@@ -310,12 +354,13 @@ export default function Editor() {
             scrollContainerRef={scrollContainerRef}
             virtualizedListRef={virtualizedListRef}
             focusedItemIndex={focusedItemIndex}
+            focusedLineIndex={focusedLineIndex}
           />
           <VirtualizedList
             ref={virtualizedListRef}
-            items={translationLines}
+            items={displayedLines}
             scrollContainerRef={scrollContainerRef}
-            getItemFingerprint={(line) => getLineFingerprint(buildRowState(line))}
+            getItemFingerprint={(line) => getRowFingerprint(buildRowState(line))}
             pinnedIndices={pinnedIndices}
             overscanPx={overscrollAmount}
             estimatedRowHeight={estimatedRowHeight}
@@ -334,22 +379,20 @@ export default function Editor() {
               isTempoFailed={isFocusedTempoFailed}
               isFrozen={isFocusedFrozen}
             />
-            {/* Above the rows (their own z-index) */}
+            {/* Above the rows (their own z-index). The line panel's operations act on the
+                project's lines around it: not over Find & Replace's results */}
             <MergeCandidateButtons
               focusedLineIndex={focusedLineIndex}
               candidates={geometry.candidates}
             />
-            <FocusedLinePanel top={geometry.focused?.top ?? null} />
+            {!isSearchOpen && <FocusedLinePanel top={geometry.focused?.top ?? null} />}
           </VirtualizedList>
-          <ExportButton />
+          {isSearchOpen && displayedLines.length === 0 && (
+            <EmptyMessage>{tEditor('findReplace.noResults')}</EmptyMessage>
+          )}
+          {!isSearchOpen && <ExportButton />}
         </Root>
       </EditorArea>
-      {isFindReplaceOpen && (
-        <FindReplaceOverlay
-          columnTemplate={columnTemplate}
-          lineNumberWidth={lineNumberWidth(translationLines.length)}
-        />
-      )}
       <NavigationHint>
         {t('editorTable.navigationHintPrefix')}
         {navigationHintKeystroke}

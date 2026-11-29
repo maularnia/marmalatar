@@ -1,6 +1,6 @@
 import { projects } from '@src/services/project';
 import { settings } from '@src/services/settings';
-import { editor, findReplace } from '@src/services/project';
+import { editor } from '@src/services/project';
 import { glossaries } from '@src/services/glossary';
 import { TShade } from '@src/theme/definitions';
 import { CSSColor, CSSVar, ThemeColors } from '@src/theme/utils';
@@ -75,7 +75,7 @@ export function EditorControls() {
     focusedColumn,
     tempo,
     autoMarkLinesCompleted,
-    isFindReplaceOpen,
+    isSearchOpen,
     canReplace,
   ] = useAppSelectors(
     ai.selectCurrentBulkJob,
@@ -86,8 +86,8 @@ export function EditorControls() {
     editor.selectFocusedColumn,
     projects.selectTempo,
     settings.selectAutoMarkLinesCompleted,
-    findReplace.selectIsOpen,
-    findReplace.selectCanReplace
+    editor.selectIsSearchOpen,
+    editor.selectCanReplace
   );
   // Controls that can't be used in the current mode or without an AI integration aren't rendered
   // at all, rather than shown disabled. A running bulk translation keeps its progress and stop
@@ -99,7 +99,7 @@ export function EditorControls() {
   return (
     <>
       <Container tabIndex={1}>
-        {!isFindReplaceOpen && (
+        {!isSearchOpen && (
           <PanelSection>
             <Tooltip
               label={
@@ -131,9 +131,9 @@ export function EditorControls() {
             </Tooltip>
           </PanelSection>
         )}
-        {/* Find & Replace. A press here isn't "outside" the overlay (see FindReplaceOverlay), so
+        {/* Find & Replace. A press here isn't "outside" the overlay (see SearchHeader), so
             its button can act on it while it's open instead of closing it first */}
-        <PanelSection data-find-replace-control>
+        <PanelSection data-search-control>
           {/* One button: opens Find & Replace, closes it while open. Its icon shows the mode the
               overlay is in -- search, or replace once there's a replacement */}
           <Tooltip
@@ -147,19 +147,19 @@ export function EditorControls() {
           >
             <PanelButton
               disabled={isBusy}
-              color={isFindReplaceOpen ? ThemeColors.ACCENT1 : ThemeColors.TEXT}
-              icon={isFindReplaceOpen && canReplace ? TIcon.REPLACE : TIcon.SEARCH}
+              color={isSearchOpen ? ThemeColors.ACCENT1 : ThemeColors.TEXT}
+              icon={isSearchOpen && canReplace ? TIcon.REPLACE : TIcon.SEARCH}
               onClick={() =>
-                isFindReplaceOpen
-                  ? findReplace.close({ restoreFocus: true })
-                  : findReplace.open({ replace: false })
+                isSearchOpen
+                  ? editor.closeSearch({ restoreFocus: true })
+                  : editor.openSearch({ replace: false })
               }
             />
           </Tooltip>
         </PanelSection>
         {/* Under Find & Replace only its own button is offered: everything else acts on the
             table it covers */}
-        {!isFindReplaceOpen && (
+        {!isSearchOpen && (
           <>
             {showAiControls && (
               <PanelSection>
