@@ -153,8 +153,9 @@ export function seekToLine(lineIndex: number | null): void {
   seekToMs(line.start_time);
 }
 
-/** Back to the start, with no active line -- for a freshly opened project. */
+/** Stopped and back to the start, with no active line -- for a freshly opened project. */
 export function resetPlayback(): void {
+  pause();
   currentTimeMs = 0;
   if (videoElement) videoElement.currentTime = 0;
   if (audioElement) audioElement.currentTime = 0;

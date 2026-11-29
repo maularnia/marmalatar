@@ -109,6 +109,8 @@ const navigationHintKeystroke = (
   <TooltipKeystrokeHint keys={['Alt', 'Arrow']} size={TTagSize.SMALL} />
 );
 
+const noop = () => {};
+
 const overscrollAmount = 300;
 const estimatedRowHeight = 100;
 
@@ -156,6 +158,7 @@ export default function Editor() {
     timingIssues,
     isSearchOpen,
     searchQuery,
+    projectId,
   ] = useAppSelectors(
     editor.selectFocusedLineIndex,
     settings.selectIsSmallScreen,
@@ -168,7 +171,8 @@ export default function Editor() {
     projects.selectTempo,
     editor.selectTempoTimingIssues,
     editor.selectIsSearchOpen,
-    editor.selectSearchQuery
+    editor.selectSearchQuery,
+    projects.selectId
   );
   const { zoneRef } = use(KeystrokeZoneContext);
   const searchRows = useSearchRowProps();
@@ -302,14 +306,28 @@ export default function Editor() {
       ? `${getLineFingerprint(row)}::${searchRows.fingerprint}`
       : getLineFingerprint(row);
 
-  const renderVirtualizedLine = (line: TSubtitleLine, onMeasure: (height: number) => void) => {
+  // Every row is rendered once up front to measure it (the list's measureOnInit), so positions far
+  // from the rendered window are exact. Passes run in the background (after a project opens, and
+  // again after a resize drops every height) while the table stays usable: an edit only touches
+  // rows on screen, which re-measure themselves. The list is keyed by the project, so another
+  // project starts without the previous one's heights.
+
+  // `isPreRender`: the list renders the row only to measure it (measureOnInit), out of sight and out
+  // of reach. It looks the same, but registers nowhere and acts on nothing, and isn't cached: the
+  // cached node is the row's real one. Spellcheck needs nothing here: text is checked on focus,
+  // which the pre-rendered row never gets.
+  const renderVirtualizedLine = (
+    line: TSubtitleLine,
+    onMeasure: (height: number) => void,
+    isPreRender = false
+  ) => {
     const row = buildRowState(line);
     const { lineIndex } = row;
     const fingerprint = getRowFingerprint(row);
 
-    const cached = getCached(line.line_no, fingerprint);
-    if (cached) {
-      return cached;
+    if (!isPreRender) {
+      const cached = getCached(line.line_no, fingerprint);
+      if (cached) return cached;
     }
 
     const node = (
@@ -318,21 +336,35 @@ export default function Editor() {
         {...row}
         {...searchRows.getRowProps?.(row)}
         onMeasure={onMeasure}
-        controller={makeEditorRowController(lineIndex, zoneRef)}
+        controller={makeEditorRowController(lineIndex, zoneRef, { isPreRender })}
         characterOptions={characterOptions}
-        onFocus={() => {
-          media.seekToLine(lineIndex);
-          media.pause();
-        }}
-        onCharacterChange={(character) =>
-          editor.updateTranslationCharacter({ lineIndex, character })
+        onFocus={
+          isPreRender
+            ? noop
+            : () => {
+                media.seekToLine(lineIndex);
+                media.pause();
+              }
         }
-        onOutputTextChange={(text) => editor.updateLineText({ lineIndex, text, column: 'output' })}
-        onSourceTextChange={(text) => editor.updateLineText({ lineIndex, text, column: 'source' })}
+        onCharacterChange={
+          isPreRender
+            ? noop
+            : (character) => editor.updateTranslationCharacter({ lineIndex, character })
+        }
+        onOutputTextChange={
+          isPreRender
+            ? noop
+            : (text) => editor.updateLineText({ lineIndex, text, column: 'output' })
+        }
+        onSourceTextChange={
+          isPreRender
+            ? noop
+            : (text) => editor.updateLineText({ lineIndex, text, column: 'source' })
+        }
       />
     );
 
-    setCached(line.line_no, fingerprint, node);
+    if (!isPreRender) setCached(line.line_no, fingerprint, node);
     return node;
   };
 
@@ -357,6 +389,7 @@ export default function Editor() {
             focusedLineIndex={focusedLineIndex}
           />
           <VirtualizedList
+            key={projectId ?? undefined}
             ref={virtualizedListRef}
             items={displayedLines}
             scrollContainerRef={scrollContainerRef}
@@ -366,8 +399,11 @@ export default function Editor() {
             estimatedRowHeight={estimatedRowHeight}
             renderEpoch={renderEpoch}
             onRenderEpochEnded={() => editor.incrementRenderEpoch()}
-            renderItem={({ item, onMeasure }) => renderVirtualizedLine(item, onMeasure)}
+            renderItem={({ item, onMeasure, isPreRender }) =>
+              renderVirtualizedLine(item, onMeasure, isPreRender)
+            }
             onLayoutChange={syncLineGeometry}
+            measureOnInit
           >
             {/* Under the rows: the merge candidates' backdrops, then the focused line's */}
             <MergeCandidateBackdrops

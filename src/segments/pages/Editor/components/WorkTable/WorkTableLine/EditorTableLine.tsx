@@ -320,8 +320,9 @@ export default function EditorTableLine({
   useEffect(() => {
     let to: ReturnType<typeof setTimeout>;
     const measure = () => {
-      const probe = lineRef.current?.offsetHeight ?? -1;
-      if (probe >= 0) {
+      // Retried until the row is laid out: 0 while an ancestor is hidden, which isn't its height
+      const probe = lineRef.current?.offsetHeight ?? 0;
+      if (probe > 0) {
         onMeasure(probe);
       } else {
         to = setTimeout(measure, 20);
