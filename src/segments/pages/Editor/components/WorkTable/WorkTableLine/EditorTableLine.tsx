@@ -84,6 +84,9 @@ type EditorTableLineProps = {
     event: KeyboardEvent<HTMLDivElement>,
     mark: TCustomMark
   ) => void;
+  /** A keydown in a text input, ahead of the row's own handling (a highlight's `onMarkKeyDown`
+   * goes first). Preventing its default skips the row's handling */
+  onKeyDown?: (column: TTextColumn, event: KeyboardEvent<HTMLDivElement>) => void;
 };
 
 // As wide as the project's longest line number needs (--line-number-width, set by the Editor page
@@ -258,6 +261,7 @@ export default function EditorTableLine({
   sourceMarks,
   outputMarks,
   onMarkKeyDown,
+  onKeyDown,
   markTooltip,
 }: EditorTableLineProps) {
   const { t } = useTranslation('editor');
@@ -348,6 +352,12 @@ export default function EditorTableLine({
   // Up/Down on the first/last visual line of an input continue into the previous/next line's same
   // input, so alt+up/down isn't needed. Only plain keys, and only when there's a line to go to:
   // otherwise the browser's own caret movement stays.
+  const handleTextKeyDown = (column: TTextColumn, event: KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(column, event);
+    if (event.defaultPrevented) return;
+    handleEdgeNavigation(event);
+  };
+
   const handleEdgeNavigation = (event: KeyboardEvent<HTMLElement>) => {
     if (isTranslationBusy || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
       return;
@@ -420,7 +430,7 @@ export default function EditorTableLine({
             }}
             onClick={() => reportSelection('source')}
             onSelect={() => reportSelection('source')}
-            onKeyDown={handleEdgeNavigation}
+            onKeyDown={(event) => handleTextKeyDown('source', event)}
             onKeyUp={() => reportSelection('source')}
             onMouseUp={() => reportSelection('source')}
             onPaste={handlePlainTextPaste}
@@ -481,7 +491,7 @@ export default function EditorTableLine({
                 controller.onInputFocus('output');
               }}
               onClick={() => reportSelection('output')}
-              onKeyDown={handleEdgeNavigation}
+              onKeyDown={(event) => handleTextKeyDown('output', event)}
               onKeyUp={() => reportSelection('output')}
               onSelect={() => reportSelection('output')}
               onPaste={handlePlainTextPaste}

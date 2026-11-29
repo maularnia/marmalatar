@@ -4,7 +4,7 @@ import { TooltipSimple } from '@ui-toolkit/Tooltip';
 import { ThemeColors } from '@src/theme/utils';
 import { useAppSelectors } from '@store/hooks';
 import { findMatches, type TTextRange } from '@utils/findMatches';
-import { type ComponentProps, useMemo } from 'react';
+import { type ComponentProps, type KeyboardEvent, useMemo } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { TLineRowState } from '../../hooks/useLineFingerprint';
 import type EditorTableLine from '../WorkTable/WorkTableLine/EditorTableLine';
@@ -18,6 +18,7 @@ type TSearchRowProps = Pick<
   | 'outputMarks'
   | 'markTooltip'
   | 'onMarkKeyDown'
+  | 'onKeyDown'
 >;
 
 // The key in the highlights' "Press Enter to replace" tooltip, as the tooltips' keystroke hints
@@ -28,9 +29,12 @@ const enterKeyTag = (
 
 const NO_MARKS: TTextRange[] = [];
 
+const isPlainEnter = (event: KeyboardEvent) =>
+  event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey;
+
 /** What the table's rows add while Find & Replace is open: no spellcheck, tempo check or character
- * edits, the query's highlights, and Enter in a highlight (replacing it, or without a replacement
- * leaving the search on its line). `fingerprint` is what that
+ * edits, the query's highlights, and Enter: in replace mode it replaces the highlight the caret
+ * is in, otherwise it leaves the search on the row's line, wherever the caret is. `fingerprint` is what that
  * adds to the rows' render cache key (empty while closed); `getRowProps` is undefined while
  * closed. */
 export function useSearchRowProps(): {
@@ -80,15 +84,24 @@ export function useSearchRowProps(): {
             )}
           </TooltipSimple>
         ),
-        // Enter with the caret in a highlight replaces that match once there's something to
-        // replace it with; without a replacement it leaves the search for the table, on this line
-        // (the row's input already has focus, so the caret stays where it is)
-        onMarkKeyDown: (column, event, mark) => {
-          if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey) return;
-          event.preventDefault();
-          if (isReplaceMode) editor.replaceSearchMatch(row.lineNo, column, mark.start, mark.end);
-          else editor.closeSearch({ restoreFocus: true });
-        },
+        // Replace mode: Enter with the caret in a highlight replaces that match (elsewhere it stays
+        // a line break)
+        onMarkKeyDown: isReplaceMode
+          ? (column, event, mark) => {
+              if (!isPlainEnter(event)) return;
+              event.preventDefault();
+              editor.replaceSearchMatch(row.lineNo, column, mark.start, mark.end);
+            }
+          : undefined,
+        // Search mode: Enter anywhere in the text never edits it, it leaves the search for the
+        // table on this line (the row's input already has focus, so the caret stays where it is)
+        onKeyDown: isReplaceMode
+          ? undefined
+          : (_column, event) => {
+              if (!isPlainEnter(event)) return;
+              event.preventDefault();
+              editor.closeSearch({ restoreFocus: true });
+            },
       }),
     };
   }, [isOpen, query, isReplaceMode, isEditMode, t]);
