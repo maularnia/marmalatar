@@ -80,7 +80,7 @@ import {
   searchClosed,
   searchOpened,
   searchQueryChanged,
-  selectCanReplace,
+  selectIsReplaceMode,
   selectCanReplaceAll,
   selectDisplayedLines,
   selectSearchQuery,
@@ -873,6 +873,16 @@ export function setSearchQuery(query: string): void {
   Service.dispatch(searchQueryChanged({ query, lineNos: findResultLineNos(query) }));
 }
 
+/** Moves focus from the search field to the first result, in the column the mode edits, with the
+ * video seeked there. Only with a query that found something: an empty query lists every line. */
+export function focusFirstSearchResult(): void {
+  if (!Service.select(selectSearchQuery)) return;
+  const [lineIndex] = displayedLineIndices();
+  if (lineIndex === undefined) return;
+  focusLine(lineIndex);
+  media.seekToLine(lineIndex);
+}
+
 /** Replaces one highlighted match (the range is in the line's current text) with the replacement.
  * Only while there is a replacement. */
 export function replaceSearchMatch(
@@ -881,7 +891,7 @@ export function replaceSearchMatch(
   start: number,
   end: number
 ): void {
-  if (!Service.select(selectCanReplace)) return;
+  if (!Service.select(selectIsReplaceMode)) return;
   const lineIndex = lines().findIndex((line) => line.line_no === lineNo);
   if (lineIndex < 0) return;
   const text = columnText(lines()[lineIndex], column);

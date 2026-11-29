@@ -644,7 +644,8 @@ function EditorShortcuts() {
     editor.undoRedo('forward');
   });
 
-  useTableKeystroke('playbackToggle', () => {
+  // Also while searching: it plays the focused line, which is the focused result there
+  useGuardedKeystroke('playbackToggle', () => {
     editor.playFocusedLine();
   });
 

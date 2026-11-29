@@ -40,6 +40,7 @@
     "replace": "Замяніць",
     "replaceAll": "Замяніць усё",
     "noResults": "Нічога не знойдзена",
-    "enterToReplace": "Націсніце <key>Enter</key>, каб замяніць\nна «<text>{{text}}</text>»"
+    "enterToReplace": "Націсніце <key>Enter</key>, каб замяніць\nна «<text>{{text}}</text>»",
+    "enterToGoToLine": "Націсніце <key>Enter</key>, каб перайсці да радка\nі закрыць пошук"
   }
 }

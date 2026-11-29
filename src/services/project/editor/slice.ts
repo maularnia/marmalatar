@@ -712,8 +712,8 @@ const editorSlice = createSlice({
     selectSearchQuery: (state) => state.search.query,
     selectSearchReplacement: (state) => state.search.replacement,
     selectSearchResultLineNos: (state) => state.search.resultLineNos,
-    // Replacing is on whenever there's something to replace with
-    selectCanReplace: (state) => state.search.replacement !== '',
+    // Replace mode: on whenever there's something to replace with
+    selectIsReplaceMode: (state) => state.search.replacement !== '',
     selectCanReplaceAll: (state) => state.search.replacement !== '' && state.search.query !== '',
   },
 });
@@ -780,7 +780,7 @@ export const {
   selectIsSearchOpen,
   selectSearchQuery,
   selectSearchReplacement,
-  selectCanReplace,
+  selectIsReplaceMode,
   selectCanReplaceAll,
 } = editorSlice.selectors;
 

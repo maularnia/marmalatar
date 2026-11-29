@@ -93,6 +93,12 @@ export function SearchHeader({ areaRef }: TSearchHeaderProps) {
           placeholder={t('findReplace.searchLabel')}
           value={query}
           onChange={(event) => editor.setSearchQuery(event.currentTarget.value)}
+          // Enter goes to the results, starting at the first one
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey) return;
+            event.preventDefault();
+            editor.focusFirstSearchResult();
+          }}
         />
       </QueryField>
       <QueryField>

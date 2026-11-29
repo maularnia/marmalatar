@@ -456,7 +456,7 @@ const emojiPicker: TThemeStaticEmojiPickerChapter = {
 };
 
 const mark: TThemeStaticMarkChapter = {
-  ...new ThemeVariable('markBorderRadius', CSSVar('size2')).register(),
+  ...new ThemeVariable('markBorderRadius', CSSVar('size6')).register(),
   ...new ThemeVariable('markUnderlineWidth', CSSVar('size2')).register(),
 };
 

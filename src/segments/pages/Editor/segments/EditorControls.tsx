@@ -76,7 +76,7 @@ export function EditorControls() {
     tempo,
     autoMarkLinesCompleted,
     isSearchOpen,
-    canReplace,
+    isReplaceMode,
   ] = useAppSelectors(
     ai.selectCurrentBulkJob,
     ai.selectIsBusy,
@@ -87,7 +87,7 @@ export function EditorControls() {
     projects.selectTempo,
     settings.selectAutoMarkLinesCompleted,
     editor.selectIsSearchOpen,
-    editor.selectCanReplace
+    editor.selectIsReplaceMode
   );
   // Controls that can't be used in the current mode or without an AI integration aren't rendered
   // at all, rather than shown disabled. A running bulk translation keeps its progress and stop
@@ -148,7 +148,7 @@ export function EditorControls() {
             <PanelButton
               disabled={isBusy}
               color={isSearchOpen ? ThemeColors.ACCENT1 : ThemeColors.TEXT}
-              icon={isSearchOpen && canReplace ? TIcon.REPLACE : TIcon.SEARCH}
+              icon={isSearchOpen && isReplaceMode ? TIcon.REPLACE : TIcon.SEARCH}
               onClick={() =>
                 isSearchOpen
                   ? editor.closeSearch({ restoreFocus: true })
