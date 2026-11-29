@@ -34,6 +34,9 @@ export type VirtualizedListHandle = {
   getElementHeightByIndex: (index: number) => number;
   isRenderedByIndex: (index: number) => boolean;
   forceRerender: () => void;
+  /** Null when items 0..index all have measured heights, so the item's position is exact; otherwise
+   * a promise resolving once they do (measureOnInit's pass gets past it), or the list unmounts */
+  waitUntilMeasured: (index: number) => Promise<void> | null;
 };
 
 type VirtualizedListProps<T extends VirtualizedItem> = {
@@ -180,6 +183,19 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     onInitMeasureComplete,
   };
 
+  // Callers waiting for items up to an index to be measured (waitUntilMeasured). An item's position
+  // is the sum of the heights above it, so it's exact only once every one of them is measured
+  const measureWaitsRef = useRef<{ index: number; resolve: () => void }[]>([]);
+  // The list unmounting (another project, leaving the page) ends every wait: nothing would resolve
+  // them otherwise
+  useEffect(
+    () => () => {
+      measureWaitsRef.current.forEach(({ resolve }) => resolve());
+      measureWaitsRef.current = [];
+    },
+    []
+  );
+
   // Picks the next item without a height, starting or ending the pass as needed
   const advanceMeasure = useCallback(() => {
     if (!measureOnInit) return;
@@ -187,9 +203,22 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     const callbacks = measureCallbacksRef.current;
     let measured = 0;
     let next: T | undefined;
-    for (const item of currentItems) {
+    let firstUnmeasuredIndex = currentItems.length;
+    for (let index = 0; index < currentItems.length; index++) {
+      const item = currentItems[index];
       if (itemHeightsRef.current.has(getItemKey(item))) measured += 1;
-      else next ??= item;
+      else if (!next) {
+        next = item;
+        firstUnmeasuredIndex = index;
+      }
+    }
+    // Every item above the first unmeasured one has its height: waits for those are over
+    if (measureWaitsRef.current.length > 0) {
+      const waits = measureWaitsRef.current;
+      measureWaitsRef.current = waits.filter(({ index }) => index >= firstUnmeasuredIndex);
+      waits.forEach((wait) => {
+        if (wait.index < firstUnmeasuredIndex) wait.resolve();
+      });
     }
     if (!next) {
       if (isMeasuringRef.current) {
@@ -294,6 +323,18 @@ export default function VirtualizedList<T extends VirtualizedItem>({
       const item = items[index];
       if (!item) return 0;
       return itemHeightsRef.current.get(getItemKey(item)) ?? rowHeightEstimateRef.current;
+    },
+    waitUntilMeasured: (index) => {
+      const currentItems = itemsRef.current;
+      const last = Math.min(index, currentItems.length - 1);
+      let isMeasured = true;
+      for (let i = 0; i <= last && isMeasured; i++) {
+        isMeasured = itemHeightsRef.current.has(getItemKey(currentItems[i]));
+      }
+      if (isMeasured || !measureOnInit) return null;
+      return new Promise<void>((resolve) => {
+        measureWaitsRef.current.push({ index: last, resolve });
+      });
     },
     isRenderedByIndex: (index) =>
       visiblePortionRef.current.some((portion) => portion.index === index),

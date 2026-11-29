@@ -21,7 +21,8 @@
     "completeAllTranslated": "Paznačyć usie\n radki z pierakładam\njak hatovyja",
     "autoFixTempo": "Aŭta-temp",
     "autoMarkLinesCompleted": "Aŭtamatyčna adznačać radki\nz pierakładam jak \"Hatovyja\"",
-    "findReplace": "Pošuk i zamiena"
+    "findReplace": "Pošuk i zamiena",
+    "goToLine": "Pierajści da radka"
   },
   "workTableLine": {
     "markLineComplete": "Adznačyć radok jak \"Hatovy\"",

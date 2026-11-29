@@ -32,7 +32,7 @@ import { toErrorMessage } from '@src/utils/toErrorMessage';
 import { Service } from '@src/services/Service';
 import { glossaries } from '@src/services/glossary';
 import { folder } from '@src/services/folder';
-import { clearPendingFocus, clearSplitCursor, focusEditor } from './editor/actions';
+import { clearPendingFocus, clearSplitCursor, goToLine } from './editor/actions';
 import {
   clearFileData,
   resetEditorMemoryState,
@@ -342,7 +342,7 @@ async function applyLoadedProject(
   // Part of opening: the editor takes focus (the first line, the open project's focus memory was
   // just reset), wherever it was -- the menu item that opened it loses it. A row that isn't rendered
   // yet is focused as soon as its input appears.
-  focusEditor();
+  goToLine('last');
 }
 
 // Prompts the user to pick another video (used whenever the saved one can't be used) and either
@@ -564,7 +564,7 @@ export async function createProject(params: TCreateProjectParams): Promise<void>
     );
     navigate('/workspace');
     // Same as opening: the new project's first line takes focus
-    focusEditor();
+    goToLine('last');
   } catch (error) {
     toast.push(
       makeProjectCreationAbortedMessage(error instanceof Error ? error.message : undefined)

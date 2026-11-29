@@ -424,8 +424,7 @@ export default function Waveform({
     const handlePointerUp = () => {
       if (dragStateRef.current && !dragStateRef.current.hasMoved) {
         const lineIndex = dragStateRef.current.lineIndex;
-        media.seekToLine(lineIndex);
-        requestAnimationFrame(() => editor.focusLine(lineIndex));
+        requestAnimationFrame(() => editor.goToLine(lineIndex, { seek: true }));
       }
       dragStateRef.current = null;
       setDragLineIndex(null);

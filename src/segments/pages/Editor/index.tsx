@@ -16,6 +16,7 @@ import {
   type ReactElement,
   use,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -23,6 +24,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
+import { BuildingTableOverlay } from './components/BuildingTableOverlay';
 import FloatingVideoBlock from './components/FloatingVideoBlock/FloatingVideoBlock';
 import VirtualizedList, {
   VirtualizedListHandle,
@@ -214,7 +216,7 @@ export default function Editor() {
   // first one, focused as soon as its row mounts (same "steal focus on render" hook the static pages
   // use, given the editor's own target). Opening or creating a project also steals focus as part of
   // the project service's own action, so switching projects without remounting this page works too.
-  useStealFocus(editor.focus);
+  useStealFocus(() => editor.goToLine('last'));
 
   // The focused line must never be thrown out by virtualization -- otherwise scrolling it
   // off-screen (e.g. via ctrl+2/arrow navigation) would unmount it out from under its own focus.
@@ -227,6 +229,15 @@ export default function Editor() {
 
   /** Virtualization **/
   const virtualizedListRef = useRef<VirtualizedListHandle>(null);
+
+  // Go to waits on the table's measuring pass for lines it hasn't reached (editor.openGoToLine):
+  // the service asks the list through this, while the page is mounted
+  useEffect(() => {
+    editor.registerTableMeasure(
+      (lineIndex) => virtualizedListRef.current?.waitUntilMeasured(lineIndex) ?? null
+    );
+    return () => editor.registerTableMeasure(null);
+  }, []);
   const { getCached, setCached } = useRenderCache<TSubtitleLine, number, ReactElement>(
     displayedLines,
     (line) => line.line_no
@@ -382,6 +393,7 @@ export default function Editor() {
         }
       >
         <Root>
+          <BuildingTableOverlay scrollContainerRef={scrollContainerRef} />
           <FloatingVideoBlock
             scrollContainerRef={scrollContainerRef}
             virtualizedListRef={virtualizedListRef}

@@ -112,7 +112,7 @@ function ModalWindow({
             onDismiss={onDismiss}
             isValid={isValid}
           >
-            <DialogMessage>{render(onValidChange)}</DialogMessage>
+            <DialogMessage data-modal-content>{render(onValidChange)}</DialogMessage>
             {hasActions && (
               <Actions $animate={animate} initial="hidden" animate="animate" exit="exit">
                 <DialogStyledButtonContainer
@@ -151,7 +151,7 @@ function ModalWindow({
                       variant={TTagVariant.SECONDARY}
                       color={ThemeColors.TEXT}
                     >
-                      Y
+                      Y / Enter
                     </Tag>
                   </DialogHotkeyTooltips>
                 </DialogStyledButtonContainer>

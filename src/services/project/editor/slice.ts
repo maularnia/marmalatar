@@ -27,6 +27,9 @@ type EditorSliceState = {
   frozenLineNumbers: number[];
   // Device preferences, persisted per project (see project/autosave.ts)
   isVideoCollapsed: boolean;
+  // goToLine is waiting for the table's measuring pass to reach its line: the Editor page covers
+  // the table with a loader meanwhile
+  isBuildingTable: boolean;
   mode: TEditorMode;
   // Find & Replace: the search shown in place of the table's lines (not persisted)
   search: TSearchState;
@@ -174,6 +177,7 @@ const initialState: EditorSliceState = {
   characterPool: [],
   frozenLineNumbers: [],
   isVideoCollapsed: false,
+  isBuildingTable: false,
   mode: 'translate',
   search: searchInitialState,
 };
@@ -422,6 +426,7 @@ const editorSlice = createSlice({
       state.totalLinesToTranslate = initialState.totalLinesToTranslate;
       state.characterPool = initialState.characterPool;
       state.isVideoCollapsed = initialState.isVideoCollapsed;
+      state.isBuildingTable = initialState.isBuildingTable;
       state.mode = initialState.mode;
     },
     lineInserted(
@@ -663,6 +668,9 @@ const editorSlice = createSlice({
     setVideoCollapsed(state, action: PayloadAction<boolean>) {
       state.isVideoCollapsed = action.payload;
     },
+    setIsBuildingTable(state, action: PayloadAction<boolean>) {
+      state.isBuildingTable = action.payload;
+    },
     setEditorMode(state, action: PayloadAction<TEditorMode>) {
       state.mode = action.payload;
     },
@@ -704,6 +712,7 @@ const editorSlice = createSlice({
     selectCharacterPool: (state) => state.characterPool,
     // Video UI
     selectIsVideoCollapsed: (state) => state.isVideoCollapsed,
+    selectIsBuildingTable: (state) => state.isBuildingTable,
     selectEditorMode: (state) => state.mode,
     selectIsEditMode: (state) => state.mode === 'edit',
     selectFrozenLineNumbers: (state) => state.frozenLineNumbers,
@@ -757,6 +766,7 @@ export const {
   setCharacterPool,
   // Device preferences
   setVideoCollapsed,
+  setIsBuildingTable,
   setEditorMode,
   // Frozen lines
   setFrozenLineNumbers,
@@ -774,6 +784,7 @@ export const {
   selectCanRedo,
   selectCharacterPool,
   selectIsVideoCollapsed,
+  selectIsBuildingTable,
   selectEditorMode,
   selectIsEditMode,
   selectFrozenLineNumbers,

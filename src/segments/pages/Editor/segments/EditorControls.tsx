@@ -161,6 +161,22 @@ export function EditorControls() {
             table it covers */}
         {!isSearchOpen && (
           <>
+            <PanelSection>
+              <Tooltip
+                side="right"
+                label={
+                  <TooltipComplex title={t('editorControls.goToLine')}>
+                    <TooltipKeystrokeHint keys={['Ctrl', 'G']} />
+                  </TooltipComplex>
+                }
+              >
+                <PanelButton
+                  disabled={isBusy || lineCount === 0}
+                  icon={TIcon.TARGET}
+                  onClick={() => void editor.openGoToLine()}
+                />
+              </Tooltip>
+            </PanelSection>
             {showAiControls && (
               <PanelSection>
                 {/* A running bulk translation takes the place of both translate buttons: its
