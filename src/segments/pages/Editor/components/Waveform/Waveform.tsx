@@ -35,7 +35,8 @@ const PX_PER_SECOND = 30;
 const SHORT_LINE_MS = 1500;
 const CURSOR_OFFSET_RATIO = 0.3;
 const MIN_GAP_MS = 50;
-const WHEEL_SEEK_STEP_RATIO = 0.0005;
+// One wheel step moves the timeline by the same time whatever the video's length
+const WHEEL_SEEK_STEP_MS = 1000;
 // While the timeline is dragged or wheel-scrolled it follows every event on its own (straight to
 // the DOM), detached from the store. The video frame follows at most FRAME_SEEKS_PER_SECOND (each
 // seek makes the browser decode a frame); the store -- the time, the active line and so the rows
@@ -237,10 +238,9 @@ export default function Waveform({
       const direction = Math.sign(event.deltaY);
       if (direction === 0) return;
 
-      const step = videoDurationMs * WHEEL_SEEK_STEP_RATIO;
       interactionRef.current.start();
       interactionRef.current.moveTo(
-        clamp(viewTimeMsRef.current + direction * step, 0, videoDurationMs)
+        clamp(viewTimeMsRef.current + direction * WHEEL_SEEK_STEP_MS, 0, videoDurationMs)
       );
     };
 
