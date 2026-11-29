@@ -17,9 +17,6 @@ type EditorSliceState = {
   focusedColumn: TInputColumn | null;
   renderEpoch: number;
   textSelection: string;
-  // The table's row measuring pass while it runs (null otherwise): its progress, and whether it
-  // locks the table (the first pass after a project opens). See the Editor page.
-  tableMeasure: TTableMeasure | null;
   // Translation
   lines: TSubtitleLine[];
   past: TSubtitleLine[][];
@@ -36,8 +33,6 @@ type EditorSliceState = {
 };
 
 type TEditorMode = 'edit' | 'translate';
-
-type TTableMeasure = { measured: number; total: number; isBlocking: boolean };
 
 // The columns Find & Replace searches and moves between. The character column is never part of it.
 export type TSearchColumn = 'source' | 'output';
@@ -172,7 +167,6 @@ const initialState: EditorSliceState = {
   focusedColumn: null,
   renderEpoch: 0,
   textSelection: '',
-  tableMeasure: null,
   lines: [],
   past: [],
   future: [],
@@ -216,10 +210,6 @@ const editorSlice = createSlice({
       // Drop any stale render cache
       state.renderEpoch += 1;
       state.textSelection = initialState.textSelection;
-      state.tableMeasure = initialState.tableMeasure;
-    },
-    setTableMeasure(state, action: PayloadAction<TTableMeasure | null>) {
-      state.tableMeasure = action.payload;
     },
 
     // Translation
@@ -696,7 +686,6 @@ const editorSlice = createSlice({
       state.focusedColumn = initialState.focusedColumn;
       state.renderEpoch += 1;
       state.textSelection = initialState.textSelection;
-      state.tableMeasure = initialState.tableMeasure;
       state.frozenLineNumbers = [];
       state.search = searchInitialState;
     });
@@ -707,8 +696,6 @@ const editorSlice = createSlice({
     selectFocusedColumn: (state) => state.focusedColumn,
     selectRenderEpoch: (state) => state.renderEpoch,
     selectTextSelection: (state) => state.textSelection,
-    selectTableMeasure: (state) => state.tableMeasure,
-    selectIsTableLocked: (state) => Boolean(state.tableMeasure?.isBlocking),
     // Translation
     selectLines: (state) => state.lines,
     selectCanUndo: (state) => state.past.length > 0,
@@ -738,7 +725,6 @@ export const {
   incrementRenderEpoch,
   setTextSelection,
   resetEditorMemoryState,
-  setTableMeasure,
   // Translation
   setLines,
   restoreHistory,
@@ -783,8 +769,6 @@ export const {
   selectFocusedColumn,
   selectRenderEpoch,
   selectTextSelection,
-  selectTableMeasure,
-  selectIsTableLocked,
   selectLines,
   selectCanUndo,
   selectCanRedo,

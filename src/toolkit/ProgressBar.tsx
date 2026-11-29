@@ -9,8 +9,6 @@ export enum TProgressBarSize {
   SMALL = 's',
   MEDIUM = 'm',
   LARGE = 'l',
-  /** As tall as its container */
-  FILL = 'fill',
 }
 
 type ProgressBarProps = {
@@ -37,7 +35,6 @@ const ProgressBarSizeToHeightMap: { [key in TProgressBarSize]: string } = {
   [TProgressBarSize.LARGE]: CSSVar('size12'),
   [TProgressBarSize.MEDIUM]: CSSVar('size10'),
   [TProgressBarSize.SMALL]: CSSVar('size4'),
-  [TProgressBarSize.FILL]: '100%',
 };
 const Root = styled.div`
   position: relative;

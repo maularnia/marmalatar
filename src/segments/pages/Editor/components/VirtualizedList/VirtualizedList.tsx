@@ -11,11 +11,6 @@ import {
   useState,
 } from 'react';
 import styled from 'styled-components';
-import { useTranslation } from 'react-i18next';
-import classNames from 'classnames';
-import { CSSVar } from '@src/theme/utils';
-import { LogoLoader } from '@ui-toolkit/LogoLoader';
-import P from '@ui-toolkit/P';
 import { useResizeWatch } from '@src/segments/pages/Editor/components/VirtualizedList/useResizeWatch';
 
 type VirtualizedItem = {
@@ -67,8 +62,7 @@ type VirtualizedListProps<T extends VirtualizedItem> = {
    * positions far from the rendered window are exact rather than estimated (renderItem gets
    * `isPreRender` for those). A pass runs whenever
    * some item has no height: on mount, as items without one arrive, and after a resize drops them
-   * all. The first pass after mount shows "Preparing the list" over dimmed items; later ones run
-   * unseen. */
+   * all. It runs in the background: items keep rendering and re-measuring as usual meanwhile. */
   measureOnInit?: boolean;
   /** A measuring pass starts, with the number of items */
   onInitMeasureStart?: (total: number) => void;
@@ -84,25 +78,6 @@ type VirtualizedListProps<T extends VirtualizedItem> = {
 const Container = styled.div`
   position: relative;
   width: 100%;
-  transition: opacity 300ms linear;
-
-  /* The first measuring pass: the items are there, but not ready to work with */
-  &.isPreparing {
-    opacity: ${CSSVar('opacity-5')};
-  }
-`;
-
-// The first measuring pass's message, at the dead centre of the scroll container's viewport --
-// fixed to its box on screen, as the list itself scrolls and is far taller
-const PreparingMessage = styled.div`
-  position: fixed;
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: ${CSSVar('size10')};
-  pointer-events: none;
 `;
 
 // Where an item is rendered only to be measured: as wide as the rows, entirely above the list
@@ -171,13 +146,25 @@ export default function VirtualizedList<T extends VirtualizedItem>({
   // project), whose keys would otherwise reuse these.
 
   // ── Measuring pass (measureOnInit) ──
-  // Only the first pass after mount shows itself (isPreparing): later ones, after a resize, run
-  // while the list is in use
-  const [isPreparing, setIsPreparing] = useState(false);
-  const hasPreparedRef = useRef(false);
   // The item being measured, by key: rendered alone in MeasureSlot, replaced by the next one as
   // soon as it reports its height
   const [measuringKey, setMeasuringKey] = useState<string | number | null>(null);
+  // Mirrors measuringKey, so the key is only set when it actually changes: every report calls
+  // advanceMeasure, and setting even the same state from an effect can render again
+  const measuringKeyRef = useRef<string | number | null>(null);
+  // The next step, on the next frame. Each measured row reports from its mount effect, which moves
+  // on to the next one: set right there, every step is an update scheduled while effects flush,
+  // and React counts those in a row (whatever their priority) until it reports a maximum update
+  // depth. From a frame callback nothing is scheduled during the flush, so each step stands
+  // alone. One row per frame -- about 16 s per 1000 rows -- is fine for a background pass.
+  const measureFrameRef = useRef(0);
+  const changeMeasuringKey = (key: string | number | null) => {
+    if (measuringKeyRef.current === key) return;
+    measuringKeyRef.current = key;
+    cancelAnimationFrame(measureFrameRef.current);
+    measureFrameRef.current = requestAnimationFrame(() => setMeasuringKey(key));
+  };
+  useEffect(() => () => cancelAnimationFrame(measureFrameRef.current), []);
   const isMeasuringRef = useRef(false);
   const measureProgressRef = useRef(-1);
   const itemsRef = useRef(items);
@@ -207,9 +194,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     if (!next) {
       if (isMeasuringRef.current) {
         isMeasuringRef.current = false;
-        hasPreparedRef.current = true;
-        setMeasuringKey(null);
-        setIsPreparing(false);
+        changeMeasuringKey(null);
         callbacks.onInitMeasureComplete?.();
       }
       return;
@@ -218,7 +203,6 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     if (!isMeasuringRef.current) {
       isMeasuringRef.current = true;
       measureProgressRef.current = -1;
-      if (!hasPreparedRef.current) setIsPreparing(true);
       callbacks.onInitMeasureStart?.(total);
     }
     const percent = Math.floor((measured / total) * 100);
@@ -226,7 +210,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
       measureProgressRef.current = percent;
       callbacks.onInitMeasureProgress?.(measured, total);
     }
-    setMeasuringKey(getItemKey(next));
+    changeMeasuringKey(getItemKey(next));
   }, [measureOnInit, getItemKey]);
   const advanceMeasureRef = useRef(advanceMeasure);
   advanceMeasureRef.current = advanceMeasure;
@@ -394,8 +378,11 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     advanceMeasureRef.current();
   });
 
+  const onMeasureByKeyRef = useRef<(key: string | number, height: number) => void>(() => {});
   const onMeasureByKey = (key: string | number, height: number) => {
-    if (height < 0) return;
+    // A row is never 0 tall: a 0 comes from one not laid out (an ancestor hidden), and must neither
+    // replace a real height nor count as measured
+    if (height <= 0) return;
     const currentHeight = itemHeightsRef.current.get(key);
     if (!currentHeight || currentHeight !== height) {
       itemHeightsRef.current.set(key, height);
@@ -404,6 +391,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     // Any item reporting (the measured one, or a visible row measuring itself) moves the pass on
     if (isMeasuringRef.current) advanceMeasure();
   };
+  onMeasureByKeyRef.current = onMeasureByKey;
 
   // Always look up items from the current `items` prop, not from visiblePortion.
   // visiblePortion is updated via an effect (one render behind) so its item references
@@ -437,58 +425,30 @@ export default function VirtualizedList<T extends VirtualizedItem>({
   });
 
   const measuringItem = measuringKey !== null ? itemsByKey.get(Number(measuringKey)) : undefined;
-
-  return (
-    <>
-      {isPreparing && <PreparingOverlay scrollContainerRef={scrollContainerRef} />}
-      <Container ref={containerRef} className={classNames({ isPreparing })}>
-        {children}
-        {renderedVisibleItems}
-        {/* Keyed by the item: the previous one unmounts as the next mounts */}
-        {measuringItem && (
-          <MeasureSlot key={`measure-slot-${measuringKey}`} inert aria-hidden>
-            {renderItem({
-              item: measuringItem,
-              onMeasure: (height) => onMeasureByKey(measuringKey as string | number, height),
-              isPreRender: true,
-            })}
-          </MeasureSlot>
-        )}
-      </Container>
-    </>
+  // One function per measured item: the row's measuring effect depends on it, and a new one on
+  // every render (the row isn't cached) re-ran that effect -- reporting, advancing, rendering again
+  const onMeasureMeasuringItem = useMemo(
+    () =>
+      measuringKey === null
+        ? undefined
+        : (height: number) => onMeasureByKeyRef.current(measuringKey, height),
+    [measuringKey]
   );
-}
 
-// Laid over the scroll container's box on screen (kept in step with its size), with the loader and
-// the message in its middle
-function PreparingOverlay({
-  scrollContainerRef,
-}: {
-  scrollContainerRef: RefObject<HTMLDivElement | null>;
-}) {
-  const { t } = useTranslation('editor');
-  const [box, setBox] = useState<{ top: number; left: number; width: number; height: number }>();
-  useEffect(() => {
-    const scrollContainer = scrollContainerRef.current;
-    if (!scrollContainer) return;
-    const update = () => {
-      const { top, left, width, height } = scrollContainer.getBoundingClientRect();
-      setBox({ top, left, width, height });
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(scrollContainer);
-    window.addEventListener('resize', update);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', update);
-    };
-  }, [scrollContainerRef]);
-  if (!box) return null;
   return (
-    <PreparingMessage style={box}>
-      <LogoLoader size={48} />
-      <P>{t('virtualizedList.preparing')}</P>
-    </PreparingMessage>
+    <Container ref={containerRef}>
+      {children}
+      {renderedVisibleItems}
+      {/* Keyed by the item: the previous one unmounts as the next mounts */}
+      {measuringItem && onMeasureMeasuringItem && (
+        <MeasureSlot key={`measure-slot-${measuringKey}`} inert aria-hidden>
+          {renderItem({
+            item: measuringItem,
+            onMeasure: onMeasureMeasuringItem,
+            isPreRender: true,
+          })}
+        </MeasureSlot>
+      )}
+    </Container>
   );
 }

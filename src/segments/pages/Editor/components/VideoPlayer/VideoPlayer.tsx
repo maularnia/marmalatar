@@ -256,7 +256,6 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     audioTrack,
     theme,
     isEditMode,
-    isTableLocked,
   ] = useAppSelectors(
     editor.selectLines,
     media.selectActiveLineIndex,
@@ -268,8 +267,7 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     media.selectAudioTrackCount,
     media.selectAudioTrack,
     settings.selectCurrentThemeData,
-    editor.selectIsEditMode,
-    editor.selectIsTableLocked
+    editor.selectIsEditMode
   );
   // The top panel's text, key hints and buttons take the theme's panel color (its text color),
   // readable on the panel's own theme-background gradient
@@ -485,7 +483,6 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
                 icon={isPlaying ? TIcon.PLAYBACK_STOP : TIcon.PLAY}
                 // Keeps focus on the line being edited: playing starts from the focused line
                 onMouseDown={(e) => e.preventDefault()}
-                disabled={isTableLocked}
                 onClick={() => editor.playFocusedLine()}
               />
             </Tooltip>

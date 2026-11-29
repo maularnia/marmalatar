@@ -1,6 +1,4 @@
 import { media } from '@src/services/media';
-import { menu } from '@src/services/menu';
-import { modal } from '@src/services/modal';
 import { settings } from '@src/services/settings';
 import { KeystrokeZoneContext } from '@src/layout/components/KeystrokeZone/KeystrokeZone';
 import { editor, projects } from '@src/services/project';
@@ -18,7 +16,6 @@ import {
   type ReactElement,
   use,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -162,7 +159,6 @@ export default function Editor() {
     isSearchOpen,
     searchQuery,
     projectId,
-    isTableLocked,
   ] = useAppSelectors(
     editor.selectFocusedLineIndex,
     settings.selectIsSmallScreen,
@@ -176,8 +172,7 @@ export default function Editor() {
     editor.selectTempoTimingIssues,
     editor.selectIsSearchOpen,
     editor.selectSearchQuery,
-    projects.selectId,
-    editor.selectIsTableLocked
+    projects.selectId
   );
   const { zoneRef } = use(KeystrokeZoneContext);
   const searchRows = useSearchRowProps();
@@ -312,46 +307,10 @@ export default function Editor() {
       : getLineFingerprint(row);
 
   // Every row is rendered once up front to measure it (the list's measureOnInit), so positions far
-  // from the rendered window are exact. The first pass after a project opens locks the table --
-  // rows out of reach, editor shortcuts and controls off -- and hands focus to the editor when it
-  // ends; later passes (a resize drops every height) run in the background. The list is keyed by
-  // the project, so another project starts without the previous one's heights.
-  const initialMeasureRef = useRef<{ projectId: string | null; isDone: boolean }>({
-    projectId,
-    isDone: false,
-  });
-  if (initialMeasureRef.current.projectId !== projectId) {
-    initialMeasureRef.current = { projectId, isDone: false };
-  }
-  const handleMeasureStart = (total: number) => {
-    const isBlocking = !initialMeasureRef.current.isDone;
-    // The video stays stopped while the table is locked (playFocusedLine refuses until then)
-    if (isBlocking) media.pause();
-    editor.setTableMeasure({ measured: 0, total, isBlocking });
-  };
-  const handleMeasureProgress = (measured: number, total: number) =>
-    editor.setTableMeasure({
-      measured,
-      total,
-      isBlocking: !initialMeasureRef.current.isDone,
-    });
-  const handleMeasureComplete = () => {
-    initialMeasureRef.current.isDone = true;
-    editor.setTableMeasure(null);
-  };
-  // The lock lifted: the focused line's input takes focus, wherever it is now -- opening the
-  // project asked for it while the rows couldn't take it. In an effect, not in the completion
-  // callback: the rows stay inert until this render commits, and an inert input refuses focus.
-  // Not while an overlay or a dialog is open: focus belongs to it, and the overlay hands it back
-  // to the editor itself when it closes (Overlay's FocusTrap onUnmount).
-  const wasTableLockedRef = useRef(isTableLocked);
-  useEffect(() => {
-    const wasLocked = wasTableLockedRef.current;
-    wasTableLockedRef.current = isTableLocked;
-    if (!wasLocked || isTableLocked) return;
-    if (menu.get.isOverlayOpen() || modal.get.isOpen()) return;
-    editor.focus();
-  }, [isTableLocked]);
+  // from the rendered window are exact. Passes run in the background (after a project opens, and
+  // again after a resize drops every height) while the table stays usable: an edit only touches
+  // rows on screen, which re-measure themselves. The list is keyed by the project, so another
+  // project starts without the previous one's heights.
 
   // `isPreRender`: the list renders the row only to measure it (measureOnInit), out of sight and out
   // of reach. It looks the same, but registers nowhere and acts on nothing, and isn't cached: the
@@ -429,47 +388,41 @@ export default function Editor() {
             focusedItemIndex={focusedItemIndex}
             focusedLineIndex={focusedLineIndex}
           />
-          {/* Not positioned, so the list's offsetTop is unchanged */}
-          <div inert={isTableLocked}>
-            <VirtualizedList
-              key={projectId ?? undefined}
-              ref={virtualizedListRef}
-              items={displayedLines}
-              scrollContainerRef={scrollContainerRef}
-              getItemFingerprint={(line) => getRowFingerprint(buildRowState(line))}
-              pinnedIndices={pinnedIndices}
-              overscanPx={overscrollAmount}
-              estimatedRowHeight={estimatedRowHeight}
-              renderEpoch={renderEpoch}
-              onRenderEpochEnded={() => editor.incrementRenderEpoch()}
-              renderItem={({ item, onMeasure, isPreRender }) =>
-                renderVirtualizedLine(item, onMeasure, isPreRender)
-              }
-              onLayoutChange={syncLineGeometry}
-              measureOnInit
-              onInitMeasureStart={handleMeasureStart}
-              onInitMeasureProgress={handleMeasureProgress}
-              onInitMeasureComplete={handleMeasureComplete}
-            >
-              {/* Under the rows: the merge candidates' backdrops, then the focused line's */}
-              <MergeCandidateBackdrops
-                focusedLineIndex={focusedLineIndex}
-                candidates={geometry.candidates}
-              />
-              <FocusedLineBackdrop
-                geometry={geometry.focused}
-                isTempoFailed={isFocusedTempoFailed}
-                isFrozen={isFocusedFrozen}
-              />
-              {/* Above the rows (their own z-index). The line panel's operations act on the
+          <VirtualizedList
+            key={projectId ?? undefined}
+            ref={virtualizedListRef}
+            items={displayedLines}
+            scrollContainerRef={scrollContainerRef}
+            getItemFingerprint={(line) => getRowFingerprint(buildRowState(line))}
+            pinnedIndices={pinnedIndices}
+            overscanPx={overscrollAmount}
+            estimatedRowHeight={estimatedRowHeight}
+            renderEpoch={renderEpoch}
+            onRenderEpochEnded={() => editor.incrementRenderEpoch()}
+            renderItem={({ item, onMeasure, isPreRender }) =>
+              renderVirtualizedLine(item, onMeasure, isPreRender)
+            }
+            onLayoutChange={syncLineGeometry}
+            measureOnInit
+          >
+            {/* Under the rows: the merge candidates' backdrops, then the focused line's */}
+            <MergeCandidateBackdrops
+              focusedLineIndex={focusedLineIndex}
+              candidates={geometry.candidates}
+            />
+            <FocusedLineBackdrop
+              geometry={geometry.focused}
+              isTempoFailed={isFocusedTempoFailed}
+              isFrozen={isFocusedFrozen}
+            />
+            {/* Above the rows (their own z-index). The line panel's operations act on the
                 project's lines around it: not over Find & Replace's results */}
-              <MergeCandidateButtons
-                focusedLineIndex={focusedLineIndex}
-                candidates={geometry.candidates}
-              />
-              {!isSearchOpen && <FocusedLinePanel top={geometry.focused?.top ?? null} />}
-            </VirtualizedList>
-          </div>
+            <MergeCandidateButtons
+              focusedLineIndex={focusedLineIndex}
+              candidates={geometry.candidates}
+            />
+            {!isSearchOpen && <FocusedLinePanel top={geometry.focused?.top ?? null} />}
+          </VirtualizedList>
           {isSearchOpen && displayedLines.length === 0 && (
             <EmptyMessage>{tEditor('findReplace.noResults')}</EmptyMessage>
           )}
