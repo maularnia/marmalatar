@@ -31,11 +31,10 @@ type WaveformProps = {
 };
 
 const PX_PER_SECOND = 30;
-// Lines shorter than this mark their roles with dots instead of letter tags
-const SHORT_LINE_MS = 1500;
 const CURSOR_OFFSET_RATIO = 0.3;
 const MIN_GAP_MS = 50;
-const WHEEL_SEEK_STEP_RATIO = 0.0005;
+// One wheel step moves the timeline by the same time whatever the video's length
+const WHEEL_SEEK_STEP_MS = 1000;
 // While the timeline is dragged or wheel-scrolled it follows every event on its own (straight to
 // the DOM), detached from the store. The video frame follows at most FRAME_SEEKS_PER_SECOND (each
 // seek makes the browser decode a frame); the store -- the time, the active line and so the rows
@@ -237,10 +236,9 @@ export default function Waveform({
       const direction = Math.sign(event.deltaY);
       if (direction === 0) return;
 
-      const step = videoDurationMs * WHEEL_SEEK_STEP_RATIO;
       interactionRef.current.start();
       interactionRef.current.moveTo(
-        clamp(viewTimeMsRef.current + direction * step, 0, videoDurationMs)
+        clamp(viewTimeMsRef.current + direction * WHEEL_SEEK_STEP_MS, 0, videoDurationMs)
       );
     };
 
@@ -465,8 +463,6 @@ export default function Waveform({
     const isActive = activeLineIndex === lineIndex;
     const isFocused = focusedLineIndex === lineIndex;
     const isDragging = dragLineIndex === lineIndex;
-    // Too short a block for letter tags: its roles show as dots only
-    const isShort = line.end_time - line.start_time < SHORT_LINE_MS;
     // Roles without a pool entry (no color to show) are left out
     const characters = parseCharacterList(line.character)
       .map((name) => characterPool.find((character) => character.name === name))
@@ -480,7 +476,6 @@ export default function Waveform({
       isFocused,
       isDragging,
       characterKey: characters.map(({ name, color }) => `${name}:${color}`).join(','),
-      isShort,
     });
 
     const cached = getCached(line.line_no, fingerprint);
@@ -499,7 +494,6 @@ export default function Waveform({
         isFocused={isFocused}
         isDragging={isDragging}
         characters={characters}
-        isShort={isShort}
         onEntryPointerDown={handleEntryPointerDown}
       />
     );
