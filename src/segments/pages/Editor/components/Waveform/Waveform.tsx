@@ -31,8 +31,6 @@ type WaveformProps = {
 };
 
 const PX_PER_SECOND = 30;
-// Lines shorter than this mark their roles with dots instead of letter tags
-const SHORT_LINE_MS = 1500;
 const CURSOR_OFFSET_RATIO = 0.3;
 const MIN_GAP_MS = 50;
 // One wheel step moves the timeline by the same time whatever the video's length
@@ -465,8 +463,6 @@ export default function Waveform({
     const isActive = activeLineIndex === lineIndex;
     const isFocused = focusedLineIndex === lineIndex;
     const isDragging = dragLineIndex === lineIndex;
-    // Too short a block for letter tags: its roles show as dots only
-    const isShort = line.end_time - line.start_time < SHORT_LINE_MS;
     // Roles without a pool entry (no color to show) are left out
     const characters = parseCharacterList(line.character)
       .map((name) => characterPool.find((character) => character.name === name))
@@ -480,7 +476,6 @@ export default function Waveform({
       isFocused,
       isDragging,
       characterKey: characters.map(({ name, color }) => `${name}:${color}`).join(','),
-      isShort,
     });
 
     const cached = getCached(line.line_no, fingerprint);
@@ -499,7 +494,6 @@ export default function Waveform({
         isFocused={isFocused}
         isDragging={isDragging}
         characters={characters}
-        isShort={isShort}
         onEntryPointerDown={handleEntryPointerDown}
       />
     );

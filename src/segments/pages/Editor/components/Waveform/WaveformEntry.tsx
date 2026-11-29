@@ -7,6 +7,7 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 import type { DragMode } from './types';
+import { getRoleMarkerLevel, TRoleMarkerLevel } from './roleMarkers';
 
 const EDGE_HITBOX_PX = 10;
 
@@ -18,10 +19,8 @@ export type WaveformEntryProps = {
   isActive: boolean;
   isFocused: boolean;
   isDragging: boolean;
-  /** The line's roles, each marked by its first letter in its own color */
+  /** The line's roles, each marked in its own color, in the largest style the block has room for */
   characters: TCharacter[];
-  /** A short line: its roles always show as dots, never letter tags */
-  isShort: boolean;
   onEntryPointerDown: (lineIndex: number, mode: DragMode, clientX: number) => void;
 };
 
@@ -65,8 +64,8 @@ const EntryBlock = styled.div`
   transition:
     background-color 0.3s ease-in-out,
     border-color 0.3s ease-in-out,
-    top 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
-    height 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    top 0.3s cubic-bezier(0.33, 1, 0.68, 1),
+    height 0.3s cubic-bezier(0.33, 1, 0.68, 1);
   ${EntryBorderHandle} {
     border-color: ${CSSVar('waveformBlockBorderColor')};
   }
@@ -148,27 +147,39 @@ const EntryCharacters = styled.div`
   bottom: ${CSSVar('size2')};
   display: flex;
   align-items: center;
-  gap: ${CSSVar('size1')};
+  gap: ${CSSVar('waveformRoleGap')};
+
+  /* Vertical dots: one column, top to bottom, the block too narrow for any row */
+  &.isColumn {
+    flex-direction: column;
+  }
 `;
 
-// A block has room for a few roles. Beyond that -- or on a short line, whatever the count -- they
-// turn into plain color dots (names in their titles); past the limit the rest collapse into a "+".
-const MAX_SHOWN_CHARACTERS = 3;
-
 const CharacterDot = styled.span`
-  width: 8px;
-  height: 8px;
-  border-radius: 4px;
+  width: ${CSSVar('waveformRoleDotSize')};
+  height: ${CSSVar('waveformRoleDotSize')};
+  border-radius: 50%;
   flex-shrink: 0;
 `;
 
-const MoreCharacters = styled.span`
-  font-family: ${CSSVar('fontTextSansSerif')};
-  font-size: ${CSSVar('sizeTextNano')};
-  font-weight: ${CSSVar('bold')};
-  color: ${CSSColor(ThemeColors.TEXT, TShade.DEFAULT, 100)};
-  line-height: 1;
+const CharacterStripe = styled.span`
+  width: ${CSSVar('waveformRoleStripeWidth')};
+  height: ${CSSVar('waveformRoleStripeHeight')};
+  flex-shrink: 0;
 `;
+
+const CharacterVerticalDot = styled.span`
+  width: ${CSSVar('waveformRoleVerticalDotSize')};
+  height: ${CSSVar('waveformRoleVerticalDotSize')};
+  border-radius: 50%;
+  flex-shrink: 0;
+`;
+
+const MARKERS = {
+  [TRoleMarkerLevel.DOTS]: CharacterDot,
+  [TRoleMarkerLevel.STRIPES]: CharacterStripe,
+  [TRoleMarkerLevel.VERTICAL_DOTS]: CharacterVerticalDot,
+};
 
 const startTimeKeystrokeHint = <TooltipKeystrokeHint keys={['Alt', 'Q / E']} />;
 const endTimeKeystrokeHint = <TooltipKeystrokeHint keys={['Alt', 'A / D']} />;
@@ -183,12 +194,10 @@ export default function WaveformEntry({
   isFocused,
   isDragging,
   characters,
-  isShort,
   onEntryPointerDown,
 }: WaveformEntryProps) {
   const { t } = useTranslation('tooltips');
-  const hasMoreCharacters = characters.length > MAX_SHOWN_CHARACTERS;
-  const showDots = isShort || hasMoreCharacters;
+  const markerLevel = getRoleMarkerLevel(characters, width);
 
   return (
     <Tooltip
@@ -244,31 +253,27 @@ export default function WaveformEntry({
             {lineNo}
           </Tag>
         </EntryNumber>
-        {characters.length > 0 && (
-          <EntryCharacters>
-            {characters.slice(0, MAX_SHOWN_CHARACTERS).map(({ name, color }) =>
-              showDots ? (
-                <CharacterDot
+        {markerLevel !== TRoleMarkerLevel.NONE && (
+          <EntryCharacters
+            className={classNames({ isColumn: markerLevel === TRoleMarkerLevel.VERTICAL_DOTS })}
+          >
+            {characters.map(({ name, color }) => {
+              if (markerLevel === TRoleMarkerLevel.TAGS) {
+                return (
+                  <Tag key={name} size={TTagSize.NANO} color={color} title={name}>
+                    {name.charAt(0).toUpperCase()}
+                  </Tag>
+                );
+              }
+              const Marker = MARKERS[markerLevel];
+              return (
+                <Marker
                   key={name}
                   title={name}
                   style={{ background: CSSColor(color, TShade.DEFAULT, 100) }}
                 />
-              ) : (
-                <Tag key={name} size={TTagSize.NANO} color={color} title={name}>
-                  {name.charAt(0).toUpperCase()}
-                </Tag>
-              )
-            )}
-            {hasMoreCharacters && (
-              <MoreCharacters
-                title={characters
-                  .slice(MAX_SHOWN_CHARACTERS)
-                  .map(({ name }) => name)
-                  .join(', ')}
-              >
-                +
-              </MoreCharacters>
-            )}
+              );
+            })}
           </EntryCharacters>
         )}
         <Tooltip
