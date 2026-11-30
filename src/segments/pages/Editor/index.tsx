@@ -395,6 +395,7 @@ export default function Editor() {
         {...row}
         {...searchRows.getRowProps?.(row)}
         onMeasure={onMeasure}
+        isPreRender={isPreRender}
         controller={makeEditorRowController(lineIndex, zoneRef, { isPreRender })}
         characterOptions={characterOptions}
         onFocus={

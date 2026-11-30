@@ -1,3 +1,4 @@
+import { getNeighbourBounds } from '@utils/lineTiming';
 import { toast } from '@src/services/toast';
 import {
   makeCleanupCancelledMessage,
@@ -598,12 +599,9 @@ export function adjustStartTime(lineIndex: number, direction: TTimeDirection): v
   const line = current[lineIndex];
   if (!line) return;
   const next = line.start_time + (direction === 'earlier' ? -step : step);
-  const blocked =
-    direction === 'earlier'
-      ? next < (lineIndex > 0 ? current[lineIndex - 1].end_time : Number.NEGATIVE_INFINITY) ||
-        next >= line.end_time
-      : next >= line.end_time ||
-        next > (current[lineIndex + 1]?.start_time ?? Number.POSITIVE_INFINITY);
+  // A neighbour the line already overlaps doesn't block it (getNeighbourBounds)
+  const { minStart, maxEnd } = getNeighbourBounds(current, lineIndex, line, 0);
+  const blocked = next >= line.end_time || next < minStart || next > maxEnd;
   if (blocked) {
     toast.push(makeEntryTimeShiftBlockedMessage());
     return;
@@ -617,12 +615,9 @@ export function adjustEndTime(lineIndex: number, direction: TTimeDirection): voi
   const line = current[lineIndex];
   if (!line) return;
   const next = line.end_time + (direction === 'earlier' ? -step : step);
-  const blocked =
-    direction === 'earlier'
-      ? next <= line.start_time ||
-        next < (lineIndex > 0 ? current[lineIndex - 1].end_time : Number.NEGATIVE_INFINITY)
-      : next <= line.start_time ||
-        next > (current[lineIndex + 1]?.start_time ?? Number.POSITIVE_INFINITY);
+  // A neighbour the line already overlaps doesn't block it (getNeighbourBounds)
+  const { minStart, maxEnd } = getNeighbourBounds(current, lineIndex, line, 0);
+  const blocked = next <= line.start_time || next < minStart || next > maxEnd;
   if (blocked) {
     toast.push(makeEntryTimeShiftBlockedMessage());
     return;
@@ -630,7 +625,8 @@ export function adjustEndTime(lineIndex: number, direction: TTimeDirection): voi
   Service.dispatch(updateLineTiming({ lineIndex, startTime: line.start_time, endTime: next }));
 }
 
-/** Moves a whole line (start and end) by one step, without overlapping its neighbours. */
+/** Moves a whole line (start and end) by one step, without overlapping its neighbours -- unless it
+ * already overlaps one, which then doesn't block it. */
 export function adjustEntryTime(lineIndex: number, direction: TTimeDirection): void {
   const current = lines();
   const step = settings.get.timeAdjustmentStep();
@@ -639,10 +635,8 @@ export function adjustEntryTime(lineIndex: number, direction: TTimeDirection): v
   const delta = direction === 'earlier' ? -step : step;
   const startTime = line.start_time + delta;
   const endTime = line.end_time + delta;
-  const blocked =
-    direction === 'earlier'
-      ? startTime < (lineIndex > 0 ? current[lineIndex - 1].end_time : 0)
-      : endTime > (current[lineIndex + 1]?.start_time ?? Number.POSITIVE_INFINITY);
+  const { minStart, maxEnd } = getNeighbourBounds(current, lineIndex, line, 0);
+  const blocked = direction === 'earlier' ? startTime < minStart : endTime > maxEnd;
   if (blocked) {
     toast.push(makeEntryTimeShiftBlockedMessage());
     return;

@@ -1,3 +1,4 @@
+import { getNeighbourBounds } from '@utils/lineTiming';
 import { media } from '@src/services/media';
 import { editor } from '@src/services/project';
 import Tooltip, { TooltipComplex, TooltipKeystrokeHint, TooltipSimple } from '@src/toolkit/Tooltip';
@@ -302,16 +303,6 @@ export default function Waveform({
 
   const pxToTime = (px: number) => (videoDurationMs ? (px / canvasWidth) * videoDurationMs : 0);
 
-  function getNeighborBounds(lineIndex: number) {
-    const prev = lineIndex > 0 ? translationLines[lineIndex - 1] : null;
-    const next = lineIndex < translationLines.length - 1 ? translationLines[lineIndex + 1] : null;
-
-    return {
-      minStart: prev ? prev.end_time + MIN_GAP_MS : 0,
-      maxEnd: next ? next.start_time - MIN_GAP_MS : (videoDurationMs ?? Number.MAX_SAFE_INTEGER),
-    };
-  }
-
   function applyDrag(pointerX: number) {
     const drag = dragStateRef.current;
     if (!drag || !videoDurationMs) return;
@@ -319,7 +310,14 @@ export default function Waveform({
     const deltaTime = pxToTime(pointerX - drag.pointer_start_x);
     const minDuration = 50;
 
-    const { minStart, maxEnd } = getNeighborBounds(drag.lineIndex);
+    // From the line's timing where the drag started: a neighbour it overlapped then doesn't limit it
+    const { minStart, maxEnd } = getNeighbourBounds(
+      translationLines,
+      drag.lineIndex,
+      drag,
+      MIN_GAP_MS,
+      videoDurationMs
+    );
 
     let nextStart = drag.start_time;
     let nextEnd = drag.end_time;

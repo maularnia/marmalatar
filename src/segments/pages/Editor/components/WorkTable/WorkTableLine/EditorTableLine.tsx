@@ -60,6 +60,9 @@ type EditorTableLineProps = {
   character: string;
   characterOptions: TCharacter[];
   onMeasure: (height: number) => void;
+  /** Rendered only to be measured (the list's measureOnInit): it reports its height once, never
+   * again -- nobody edits it, and every further report would slow the pass down */
+  isPreRender?: boolean;
   isFrozen: boolean;
   isCompleted: boolean;
   onFocus: () => void;
@@ -241,6 +244,7 @@ function handlePlainTextPaste(event: ClipboardEvent<HTMLDivElement>) {
 
 export default function EditorTableLine({
   onMeasure,
+  isPreRender = false,
   lineNo,
   lineIndex,
   sourceText,
@@ -321,7 +325,7 @@ export default function EditorTableLine({
   // The row reports its height whenever it changes, as it happens: typing that wraps or unwraps a
   // line of the source or output text, a character added or removed in the selector -- not only
   // once the edit reaches the store (debounced), so the table re-lays itself out at once
-  useHeightObserver(lineRef, onMeasure);
+  useHeightObserver(lineRef, onMeasure, { once: isPreRender });
 
   useEffect(() => {
     return () => {
