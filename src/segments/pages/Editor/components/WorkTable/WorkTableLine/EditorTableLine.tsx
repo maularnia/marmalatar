@@ -1,3 +1,4 @@
+import { useHeightObserver } from '@utils/useHeightObserver';
 import { useAppSelector, useAppSelectors } from '@store/hooks';
 import { media } from '@src/services/media';
 import { editor } from '@src/services/project';
@@ -317,20 +318,10 @@ export default function EditorTableLine({
   const lineTextChangeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sourceTextChangeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    let to: ReturnType<typeof setTimeout>;
-    const measure = () => {
-      // Retried until the row is laid out: 0 while an ancestor is hidden, which isn't its height
-      const probe = lineRef.current?.offsetHeight ?? 0;
-      if (probe > 0) {
-        onMeasure(probe);
-      } else {
-        to = setTimeout(measure, 20);
-      }
-    };
-    measure();
-    return () => clearTimeout(to);
-  }, [onMeasure, translatedText, selectedCharacters]);
+  // The row reports its height whenever it changes, as it happens: typing that wraps or unwraps a
+  // line of the source or output text, a character added or removed in the selector -- not only
+  // once the edit reaches the store (debounced), so the table re-lays itself out at once
+  useHeightObserver(lineRef, onMeasure);
 
   useEffect(() => {
     return () => {
