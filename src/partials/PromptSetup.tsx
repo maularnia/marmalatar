@@ -1,3 +1,4 @@
+import { useDebouncedCallback } from '@utils/useDebouncedCallback';
 import { aiClients } from '@src/services/ai/connector/clients';
 import type { AiClient } from '@src/services/ai/connector/types';
 import { settings } from '@src/services/settings';
@@ -95,8 +96,14 @@ export default function PromptSetupRow() {
   // simply mounting/re-rendering this component (e.g. opening Settings while the Editor aside's
   // own instance is already showing a valid estimate) never fires a redundant request. Otherwise
   // (disabled, misconfigured, or no template selected) the estimate is dropped and unavailable.
+  const estimate = useDebouncedCallback(
+    () => void ai.estimateContextWindowUsage(),
+    ESTIMATE_DEBOUNCE_MS
+  );
   useEffect(() => {
     if (!metricsSupported || !configured || !selectedPromptTemplateFileName) {
+      // An estimate still waiting would only bring back what's just been dropped
+      estimate.cancel();
       ai.setContextWindowEstimateStatus('idle');
       ai.setContextWindowEstimate(null);
       return;
@@ -105,12 +112,8 @@ export default function PromptSetupRow() {
     if (estimationStatus === 'success') return;
 
     ai.setContextWindowEstimateStatus('estimating');
-    const timer = setTimeout(() => {
-      void ai.estimateContextWindowUsage();
-    }, ESTIMATE_DEBOUNCE_MS);
-
-    return () => clearTimeout(timer);
-  }, [metricsSupported, configured, selectedPromptTemplateFileName, estimationStatus]);
+    estimate();
+  }, [metricsSupported, configured, selectedPromptTemplateFileName, estimationStatus, estimate]);
 
   const utilizationPercent =
     estimationStatus === 'success' && estimation && estimation.contextWindow > 0

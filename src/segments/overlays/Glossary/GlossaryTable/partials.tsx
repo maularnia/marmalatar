@@ -5,6 +5,7 @@ import styled from 'styled-components';
 export const EGlossaryTable = styled.div`
   display: flex;
   flex-direction: column;
+  padding: 0 ${CSSVar('size6')} 0 0;
 `;
 export const EGlossaryTableCell = styled.div`
   color: ${CSSVar('tableCellColor')};

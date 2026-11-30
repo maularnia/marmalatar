@@ -1,3 +1,5 @@
+import { useDebouncedCallback } from '@utils/useDebouncedCallback';
+import { useHeightObserver } from '@utils/useHeightObserver';
 import { useAppSelector, useAppSelectors } from '@store/hooks';
 import { media } from '@src/services/media';
 import { editor } from '@src/services/project';
@@ -59,6 +61,9 @@ type EditorTableLineProps = {
   character: string;
   characterOptions: TCharacter[];
   onMeasure: (height: number) => void;
+  /** Rendered only to be measured (the list's measureOnInit): it reports its height once, never
+   * again -- nobody edits it, and every further report would slow the pass down */
+  isPreRender?: boolean;
   isFrozen: boolean;
   isCompleted: boolean;
   onFocus: () => void;
@@ -87,7 +92,15 @@ type EditorTableLineProps = {
   /** A keydown in a text input, ahead of the row's own handling (a highlight's `onMarkKeyDown`
    * goes first). Preventing its default skips the row's handling */
   onKeyDown?: (column: TTextColumn, event: KeyboardEvent<HTMLDivElement>) => void;
+  /** The text can't be edited, but stays focusable (Find & Replace's search mode lists results to
+   * pick from): no caret to walk through it, so Up/Down always move to the previous/next row */
+  isTextReadOnly?: boolean;
+  /** A text input was clicked (after it took focus) */
+  onTextClick?: (column: TTextColumn) => void;
 };
+
+// How often typed text is committed to the store while typing
+const TEXT_COMMIT_DELAY_MS = 300;
 
 // As wide as the project's longest line number needs (--line-number-width, set by the Editor page
 // for the whole table), so every row's text starts at the same place; the tag is centred in it
@@ -240,6 +253,7 @@ function handlePlainTextPaste(event: ClipboardEvent<HTMLDivElement>) {
 
 export default function EditorTableLine({
   onMeasure,
+  isPreRender = false,
   lineNo,
   lineIndex,
   sourceText,
@@ -263,6 +277,8 @@ export default function EditorTableLine({
   onMarkKeyDown,
   onKeyDown,
   markTooltip,
+  isTextReadOnly = false,
+  onTextClick,
 }: EditorTableLineProps) {
   const { t } = useTranslation('editor');
   // The register effect below reads it through a ref: it must not re-run for a new controller
@@ -314,34 +330,21 @@ export default function EditorTableLine({
   const lineRef = useRef<HTMLDivElement>(null);
   const translatedInputRef = useRef<HTMLDivElement>(null);
   const sourceInputRef = useRef<HTMLDivElement>(null);
-  const lineTextChangeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sourceTextChangeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Typed text reaches the store (and its undo history) at most every TEXT_COMMIT_DELAY_MS, always
+  // the latest; a commit still waiting when the row unmounts is dropped
+  const commitSource = useDebouncedCallback(
+    (text: string) => onSourceTextChange(text),
+    TEXT_COMMIT_DELAY_MS
+  );
+  const commitOutput = useDebouncedCallback(
+    (text: string) => onOutputTextChange(text),
+    TEXT_COMMIT_DELAY_MS
+  );
 
-  useEffect(() => {
-    let to: ReturnType<typeof setTimeout>;
-    const measure = () => {
-      // Retried until the row is laid out: 0 while an ancestor is hidden, which isn't its height
-      const probe = lineRef.current?.offsetHeight ?? 0;
-      if (probe > 0) {
-        onMeasure(probe);
-      } else {
-        to = setTimeout(measure, 20);
-      }
-    };
-    measure();
-    return () => clearTimeout(to);
-  }, [onMeasure, translatedText, selectedCharacters]);
-
-  useEffect(() => {
-    return () => {
-      if (lineTextChangeTimeoutRef.current) {
-        clearTimeout(lineTextChangeTimeoutRef.current);
-      }
-      if (sourceTextChangeTimeoutRef.current) {
-        clearTimeout(sourceTextChangeTimeoutRef.current);
-      }
-    };
-  }, []);
+  // The row reports its height whenever it changes, as it happens: typing that wraps or unwraps a
+  // line of the source or output text, a character added or removed in the selector -- not only
+  // once the edit reaches the store (debounced), so the table re-lays itself out at once
+  useHeightObserver(lineRef, onMeasure, { once: isPreRender });
 
   const reportSelection = (column: TTextColumn) => {
     const input = column === 'source' ? sourceInputRef.current : translatedInputRef.current;
@@ -364,7 +367,7 @@ export default function EditorTableLine({
       return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     const direction = event.key === 'ArrowUp' ? 'up' : 'down';
-    if (!isCaretOnEdgeLine(event.currentTarget, direction)) return;
+    if (!isTextReadOnly && !isCaretOnEdgeLine(event.currentTarget, direction)) return;
     if (controller.navigateFromEdge(direction)) event.preventDefault();
   };
 
@@ -421,7 +424,8 @@ export default function EditorTableLine({
             customMarks={sourceMarks}
             onTagKeyDown={onMarkKeyDown && ((event, mark) => onMarkKeyDown('source', event, mark))}
             tagTooltip={markTooltip && ((mark) => markTooltip('source', mark))}
-            contentEditable={!isTranslationBusy}
+            contentEditable={!isTranslationBusy && !isTextReadOnly}
+            tabIndex={isTextReadOnly ? 0 : undefined}
             suppressContentEditableWarning
             data-role="source-input"
             data-line-no={lineNo}
@@ -429,7 +433,10 @@ export default function EditorTableLine({
               onFocus();
               controller.onInputFocus('source');
             }}
-            onClick={() => reportSelection('source')}
+            onClick={() => {
+              reportSelection('source');
+              onTextClick?.('source');
+            }}
             onSelect={() => reportSelection('source')}
             onKeyDown={(event) => handleTextKeyDown('source', event)}
             onKeyUp={() => reportSelection('source')}
@@ -437,10 +444,7 @@ export default function EditorTableLine({
             onPaste={handlePlainTextPaste}
             onInput={(text) => {
               if (isTranslationBusy) return;
-              if (sourceTextChangeTimeoutRef.current) {
-                clearTimeout(sourceTextChangeTimeoutRef.current);
-              }
-              sourceTextChangeTimeoutRef.current = setTimeout(() => onSourceTextChange(text), 300);
+              commitSource(text);
             }}
           />
         </NumberLineCell>
@@ -456,9 +460,7 @@ export default function EditorTableLine({
             value={selectedCharacters}
             disabled={isTranslationBusy || isCharacterDisabled}
             onChange={(value) => {
-              if (lineTextChangeTimeoutRef.current) {
-                clearTimeout(lineTextChangeTimeoutRef.current);
-              }
+              commitOutput.cancel();
               onCharacterChange(serializeCharacterList(value));
             }}
           />
@@ -483,7 +485,8 @@ export default function EditorTableLine({
                 onMarkKeyDown && ((event, mark) => onMarkKeyDown('output', event, mark))
               }
               tagTooltip={markTooltip && ((mark) => markTooltip('output', mark))}
-              contentEditable={!isTranslationBusy}
+              contentEditable={!isTranslationBusy && !isTextReadOnly}
+              tabIndex={isTextReadOnly ? 0 : undefined}
               suppressContentEditableWarning
               data-role="translation-input"
               data-line-no={lineNo}
@@ -491,17 +494,17 @@ export default function EditorTableLine({
                 onFocus();
                 controller.onInputFocus('output');
               }}
-              onClick={() => reportSelection('output')}
+              onClick={() => {
+                reportSelection('output');
+                onTextClick?.('output');
+              }}
               onKeyDown={(event) => handleTextKeyDown('output', event)}
               onKeyUp={() => reportSelection('output')}
               onSelect={() => reportSelection('output')}
               onPaste={handlePlainTextPaste}
               onInput={(text) => {
                 if (isTranslationBusy) return;
-                if (lineTextChangeTimeoutRef.current) {
-                  clearTimeout(lineTextChangeTimeoutRef.current);
-                }
-                lineTextChangeTimeoutRef.current = setTimeout(() => onOutputTextChange(text), 300);
+                commitOutput(text);
               }}
             />
           </LineCell>

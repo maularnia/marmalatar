@@ -59,7 +59,10 @@ export default function FocusTrap({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const container = containerRef.current;
     if (container) {
-      (initialFocusRef?.current ?? getFirstFocusable(container))?.focus();
+      // Without scrolling: the container has only just appeared, and the first focusable may be a
+      // wrapper as tall as its content (a keystroke zone) -- focusing that scrolled an overlay
+      // straight to its bottom
+      (initialFocusRef?.current ?? getFirstFocusable(container))?.focus({ preventScroll: true });
     }
     return () => {
       const previous = previouslyFocusedRef.current;

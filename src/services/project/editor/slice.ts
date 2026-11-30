@@ -3,7 +3,7 @@ import { TColor, TColorCustom } from '@src/theme/definitions';
 import { TCharacter, TInputColumn, TSubtitleLine } from '@src/types';
 import { parseCharacterList, serializeCharacterList } from '@utils/characters';
 import { cleanupEntries, TEntryCleanupOptions } from '@utils/data/entryCleanup';
-import { autoFixTiming, findTimingIssues } from '@utils/tempo';
+import { autoFixTiming, findTimingIssues, type TSplitTiming } from '@utils/tempo';
 import { replaceMatches } from '@utils/findMatches';
 import type { TProjectTempo } from '@bridge/definitions/projectEntry';
 import { folder } from '@src/services/folder';
@@ -156,6 +156,19 @@ function splitLineTimingsInHalf(line: TSubtitleLine): {
     secondStart,
     valid: firstEnd - line.start_time >= 100 && line.end_time - secondStart >= 100,
   };
+}
+
+/** Where in a line's duration the razor cuts it (0..1): at the caret's share of the text it's in;
+ * halfway when the caret is at either end (an empty line goes before or after) or isn't known */
+export function getSplitRatio(
+  line: TSubtitleLine,
+  cursorOffset: number | null,
+  column: 'source' | 'output'
+): number {
+  const refLength = column === 'source' ? (line.input?.length ?? 0) : (line.output?.length ?? 0);
+  if (cursorOffset === null || refLength === 0) return 0.5;
+  if (cursorOffset === 0 || cursorOffset >= refLength) return 0.5;
+  return Math.max(0, Math.min(1, cursorOffset / refLength));
 }
 
 // ─── Initial state ────────────────────────────────────────────────────────────
@@ -473,83 +486,68 @@ const editorSlice = createSlice({
         lineIndex: number;
         cursorOffset: number | null;
         column: 'source' | 'output';
+        /** Where the halves end and start, worked out (and checked) by splitLine */
+        timing: TSplitTiming;
       }>
     ) {
-      const { lineIndex, cursorOffset, column } = action.payload;
+      const { lineIndex, cursorOffset, column, timing } = action.payload;
       const line = state.lines[lineIndex];
       if (!line) return;
-
+      const { firstEnd, secondStart } = timing;
+      const ratio = getSplitRatio(line, cursorOffset, column);
       const refLength =
         column === 'source' ? (line.input?.length ?? 0) : (line.output?.length ?? 0);
 
-      let newLines: TSubtitleLine[] | null = null;
+      let newLines: TSubtitleLine[];
 
       if (cursorOffset === 0) {
         // Cursor at very beginning → insert empty line before, current line takes second half
-        const { firstEnd, secondStart, valid } = splitLineTimingsInHalf(line);
-        if (valid) {
-          newLines = [...state.lines];
-          newLines[lineIndex] = { ...line, start_time: secondStart };
-          newLines.splice(lineIndex, 0, {
-            line_no: 0,
-            start_time: line.start_time,
-            end_time: firstEnd,
-            input: '',
-            output: '',
-          });
-        }
+        newLines = [...state.lines];
+        newLines[lineIndex] = { ...line, start_time: secondStart };
+        newLines.splice(lineIndex, 0, {
+          line_no: 0,
+          start_time: line.start_time,
+          end_time: firstEnd,
+          input: '',
+          output: '',
+        });
       } else if (cursorOffset !== null && refLength > 0 && cursorOffset >= refLength) {
         // Cursor at very end → insert empty line after, current line takes first half
-        const { firstEnd, secondStart, valid } = splitLineTimingsInHalf(line);
-        if (valid) {
-          newLines = [...state.lines];
-          newLines[lineIndex] = { ...line, end_time: firstEnd };
-          newLines.splice(lineIndex + 1, 0, {
-            line_no: 0,
-            start_time: secondStart,
-            end_time: line.end_time,
-            input: '',
-            output: '',
-          });
-        }
+        newLines = [...state.lines];
+        newLines[lineIndex] = { ...line, end_time: firstEnd };
+        newLines.splice(lineIndex + 1, 0, {
+          line_no: 0,
+          start_time: secondStart,
+          end_time: line.end_time,
+          input: '',
+          output: '',
+        });
       } else {
         // Normal split at cursor position
-        const ratio =
-          cursorOffset !== null && refLength > 0
-            ? Math.max(0, Math.min(1, cursorOffset / refLength))
-            : 0.5;
-        const span = line.end_time - line.start_time;
-        const splitPoint = line.start_time + Math.round(span * ratio);
-        const firstEnd = splitPoint - 1;
-        const secondStart = splitPoint + 1;
-        if (firstEnd - line.start_time >= 100 && line.end_time - secondStart >= 100) {
-          const outputLength = line.output?.length ?? 0;
-          const inputLength = line.input?.length ?? 0;
-          const outputSplitAt =
-            column === 'source'
-              ? Math.round(outputLength * ratio)
-              : (cursorOffset ?? Math.round(outputLength / 2));
-          const inputSplitAt =
-            column === 'source'
-              ? (cursorOffset ?? Math.round(inputLength / 2))
-              : Math.round(inputLength * ratio);
-          newLines = [...state.lines];
-          newLines[lineIndex] = {
-            ...line,
-            end_time: firstEnd,
-            output: (line.output ?? '').substring(0, outputSplitAt).trimEnd(),
-            input: (line.input ?? '').substring(0, inputSplitAt).trimEnd(),
-          };
-          newLines.splice(lineIndex + 1, 0, {
-            ...line,
-            start_time: secondStart,
-            output: (line.output ?? '').substring(outputSplitAt).trimStart(),
-            input: (line.input ?? '').substring(inputSplitAt).trimStart(),
-          });
-        }
+        const outputLength = line.output?.length ?? 0;
+        const inputLength = line.input?.length ?? 0;
+        const outputSplitAt =
+          column === 'source'
+            ? Math.round(outputLength * ratio)
+            : (cursorOffset ?? Math.round(outputLength / 2));
+        const inputSplitAt =
+          column === 'source'
+            ? (cursorOffset ?? Math.round(inputLength / 2))
+            : Math.round(inputLength * ratio);
+        newLines = [...state.lines];
+        newLines[lineIndex] = {
+          ...line,
+          end_time: firstEnd,
+          output: (line.output ?? '').substring(0, outputSplitAt).trimEnd(),
+          input: (line.input ?? '').substring(0, inputSplitAt).trimEnd(),
+        };
+        newLines.splice(lineIndex + 1, 0, {
+          ...line,
+          start_time: secondStart,
+          output: (line.output ?? '').substring(outputSplitAt).trimStart(),
+          input: (line.input ?? '').substring(inputSplitAt).trimStart(),
+        });
       }
-
-      if (newLines === null) return;
 
       addToHistory(state);
       state.lines = renormalizeLineNumbers(newLines);

@@ -40,7 +40,8 @@ export function ExportButton() {
     <Slot>
       <Tooltip
         label={
-          <TooltipComplex title={t('editorControls.export')}>
+          // The button already says what it does: its tooltip only shows the shortcut
+          <TooltipComplex title="">
             <TooltipKeystrokeHint keys={['Ctrl', 'E']} />
           </TooltipComplex>
         }

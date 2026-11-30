@@ -397,3 +397,49 @@ export function autoFixTiming(
     },
   };
 }
+
+/** Where a split line's halves end and start: the first half up to `firstEnd`, the second from
+ * `secondStart` */
+export type TSplitTiming = { firstEnd: number; secondStart: number };
+
+/** Why a line can't be split: too short for two halves of at least `minDurationMs` each, with the
+ * gap between them (`requiredMs` in all), or -- tempo off -- a cut leaving a half with no length */
+export type TSplitDecline = { durationMs: number } & (
+  | { reason: 'tooShortForTempo'; requiredMs: number; minDurationMs: number; gapMs: number }
+  | { reason: 'emptyHalf' }
+);
+
+/** Times the two halves of a line cut at `ratio` of its duration (0..1).
+ * - Tempo on: the halves are kept the project's interval apart (`getMinGapMs`), centred on the cut,
+ *   and each lasts at least `minDurationMs` -- the cut moves as little as that takes. A line too
+ *   short for both halves and the gap isn't split.
+ * - Tempo off (null): the halves meet at the cut, unchecked but for each keeping some length. */
+export function getSplitTiming(
+  startTime: number,
+  endTime: number,
+  ratio: number,
+  tempo: TProjectTempo | null
+): TSplitTiming | TSplitDecline {
+  const durationMs = endTime - startTime;
+  const cut = startTime + Math.round(durationMs * ratio);
+  if (!tempo) {
+    if (cut <= startTime || cut >= endTime) return { reason: 'emptyHalf', durationMs };
+    return { firstEnd: cut, secondStart: cut };
+  }
+  const gapMs = Math.ceil(getMinGapMs(tempo));
+  const minDurationMs = tempo.minDurationMs;
+  const requiredMs = 2 * minDurationMs + gapMs;
+  if (durationMs < requiredMs) {
+    return { reason: 'tooShortForTempo', durationMs, requiredMs, minDurationMs, gapMs };
+  }
+  // The gap centred on the cut, moved only as far as both halves need to keep their minimum
+  const firstEnd = Math.min(
+    Math.max(cut - Math.floor(gapMs / 2), startTime + minDurationMs),
+    endTime - minDurationMs - gapMs
+  );
+  return { firstEnd, secondStart: firstEnd + gapMs };
+}
+
+export function isSplitDecline(timing: TSplitTiming | TSplitDecline): timing is TSplitDecline {
+  return 'reason' in timing;
+}

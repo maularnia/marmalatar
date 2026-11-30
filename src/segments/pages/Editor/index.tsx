@@ -125,7 +125,6 @@ const navigationHintKeystroke = (
 
 const noop = () => {};
 
-const overscrollAmount = 300;
 const estimatedRowHeight = 100;
 
 // The line number column fits the longest number the project has (one width per digit count) plus
@@ -396,6 +395,7 @@ export default function Editor() {
         {...row}
         {...searchRows.getRowProps?.(row)}
         onMeasure={onMeasure}
+        isPreRender={isPreRender}
         controller={makeEditorRowController(lineIndex, zoneRef, { isPreRender })}
         characterOptions={characterOptions}
         onFocus={
@@ -458,7 +458,7 @@ export default function Editor() {
               scrollContainerRef={scrollContainerRef}
               getItemFingerprint={(line) => getRowFingerprint(buildRowState(line))}
               pinnedIndices={pinnedIndices}
-              overscanPx={overscrollAmount}
+              overscan={0.3}
               estimatedRowHeight={estimatedRowHeight}
               renderEpoch={renderEpoch}
               onRenderEpochEnded={() => editor.incrementRenderEpoch()}

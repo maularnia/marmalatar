@@ -1,3 +1,4 @@
+import { getNeighbourBounds } from '@utils/lineTiming';
 import { toast } from '@src/services/toast';
 import {
   makeCleanupCancelledMessage,
@@ -8,6 +9,7 @@ import {
   makeCopyOperationFailedMessage,
   makeEntryTimeShiftBlockedMessage,
   makeLineDeletedMessage,
+  makeLineSplitDeclinedMessage,
   makeLineSplitMessage,
   makeLineTooShortToSplitMessage,
   makeLinesMergedMessage,
@@ -27,7 +29,7 @@ import {
 } from './dialogs/characterPool/characterPoolConfirmations';
 import { splitCharacterName } from '@utils/characterName';
 import { parseCharacterList } from '@utils/characters';
-import { autoFixTiming } from '@utils/tempo';
+import { autoFixTiming, getSplitTiming, isSplitDecline } from '@utils/tempo';
 import { TEMPO_STANDARD_CUSTOM } from '@bridge/definitions/projectEntry';
 import { applyTempoStandard } from '@utils/tempoTemplates';
 import {
@@ -91,6 +93,7 @@ import {
   selectIsSearchOpen,
   textReplacedInLines,
   type TSearchColumn,
+  getSplitRatio,
 } from './slice';
 
 // The editor service's operations. They read their own state with Service.select(localSelector), not the
@@ -201,6 +204,9 @@ type TGoToLineOptions = {
   /** Also seeks the video to the line, for jumps the row's own onFocus seek won't follow: the input
    * may already have focus, or (off screen) only get it once its row mounts */
   seek?: boolean;
+  /** Scrolls the line into view even when its input already has focus (which otherwise is left
+   * where it is: an input syncing the store from its own onFocus mustn't move) */
+  reveal?: boolean;
 };
 
 /** Goes to a line: makes it (and a column) the focused one, moving DOM focus to its input unless the
@@ -231,7 +237,13 @@ export function goToLine(
     if (lines().length === 0) return false;
     return goToLine(0, options);
   }
-  const { column = modeColumn(), selectAll = false, caretEntry, seek = false } = options;
+  const {
+    column = modeColumn(),
+    selectAll = false,
+    caretEntry,
+    seek = false,
+    reveal = false,
+  } = options;
   if (!lines()[target]) return false;
   const el = getLineInput(target, column);
   if (seek) media.seekToLine(target);
@@ -250,6 +262,8 @@ export function goToLine(
   // would undo where the user just clicked. An explicit selectAll still applies.
   if (selectAll || !el.contains(document.activeElement)) {
     focusInput(el, column, selectAll, caretEntry);
+  } else if (reveal) {
+    scrollIntoSight(el);
   }
   setFocusedLine(target);
   Service.dispatch(setFocusedColumn(column));
@@ -274,8 +288,43 @@ export async function openGoToLine(): Promise<void> {
   goToLine(foundIndex >= 0 ? foundIndex : lineNo - 1, { seek: true });
 }
 
+// The nearest ancestor that scrolls vertically: the table's scroll container
+function getScrollParent(el: HTMLElement): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+      return node;
+    }
+  }
+  return null;
+}
+
+// How far beyond the edge a line is brought when scrolled to: a share of the part of the table in
+// sight, so a few neighbouring lines show around it
+const REVEAL_MARGIN_RATIO = 0.1;
+
+// The one way the table scrolls to a line: only when it isn't wholly in sight, and then only as far
+// as it takes, plus a margin. The part of the table in sight is the scroll container's box below
+// its scroll-padding-top, which keeps out the floating video block above the rows
+// (FloatingVideoBlock sets it). A line above it lands that margin below its top, one below lands
+// that margin above its bottom; a line taller than it lands at its top. A line already in sight
+// stays where it is, so moving between lines on screen never moves the table.
+function scrollIntoSight(el: HTMLElement): void {
+  const container = getScrollParent(el);
+  if (!container) return;
+  const area = container.getBoundingClientRect();
+  const top = area.top + (parseFloat(getComputedStyle(container).scrollPaddingTop) || 0);
+  const bottom = area.bottom;
+  const margin = (bottom - top) * REVEAL_MARGIN_RATIO;
+  const rect = el.getBoundingClientRect();
+  let delta = 0;
+  if (rect.top < top || rect.height > bottom - top) delta = rect.top - top - margin;
+  else if (rect.bottom > bottom) delta = rect.bottom - bottom + margin;
+  if (delta !== 0) container.scrollBy({ top: delta, behavior: 'instant' });
+}
+
 // Moves DOM focus into a line's input: the caret at the end of a text column (or all of it
-// selected), and the input scrolled into view.
+// selected), and the input centred in view.
 function focusInput(
   el: HTMLElement,
   column: TInputColumn,
@@ -286,13 +335,13 @@ function focusInput(
     if (selectAll) selectAllContentEditable(el);
     else if (caretEntry) {
       // Scrolled first: the caret is placed from the text's on-screen position
-      el.scrollIntoView({ block: 'nearest' });
+      scrollIntoSight(el);
       setCaretAtX(el, caretEntry.x, caretEntry.line);
     } else focusContentEditableToEnd(el);
   } else {
     el.focus();
   }
-  el.scrollIntoView({ block: 'nearest' });
+  scrollIntoSight(el);
 }
 
 // A focus request for a line whose input isn't rendered yet (scrolled out of the virtualized list,
@@ -522,7 +571,22 @@ export function splitLine(lineIndex: number): void {
   if (isBulkTranslationRunning()) return;
   const focusedColumn = Service.select(selectFocusedColumn);
   if (focusedColumn !== 'source' && focusedColumn !== 'output') return;
-  Service.dispatch(lineSplit({ lineIndex, cursorOffset, column: focusedColumn }));
+  const line = lines()[lineIndex];
+  if (!line) return;
+  // With tempo on, the halves keep the project's interval apart and its minimum duration each;
+  // without it, they just meet at the cut
+  const tempo = Service.select(selectProjectTempo);
+  const timing = getSplitTiming(
+    line.start_time,
+    line.end_time,
+    getSplitRatio(line, cursorOffset, focusedColumn),
+    tempo.enabled ? tempo : null
+  );
+  if (isSplitDecline(timing)) {
+    toast.push(makeLineSplitDeclinedMessage(timing));
+    return;
+  }
+  Service.dispatch(lineSplit({ lineIndex, cursorOffset, column: focusedColumn, timing }));
   refocusLineAfterRender(lineIndex, focusedColumn);
   toast.push(makeLineSplitMessage());
 }
@@ -580,12 +644,9 @@ export function adjustStartTime(lineIndex: number, direction: TTimeDirection): v
   const line = current[lineIndex];
   if (!line) return;
   const next = line.start_time + (direction === 'earlier' ? -step : step);
-  const blocked =
-    direction === 'earlier'
-      ? next < (lineIndex > 0 ? current[lineIndex - 1].end_time : Number.NEGATIVE_INFINITY) ||
-        next >= line.end_time
-      : next >= line.end_time ||
-        next > (current[lineIndex + 1]?.start_time ?? Number.POSITIVE_INFINITY);
+  // A neighbour the line already overlaps doesn't block it (getNeighbourBounds)
+  const { minStart, maxEnd } = getNeighbourBounds(current, lineIndex, line, 0);
+  const blocked = next >= line.end_time || next < minStart || next > maxEnd;
   if (blocked) {
     toast.push(makeEntryTimeShiftBlockedMessage());
     return;
@@ -599,12 +660,9 @@ export function adjustEndTime(lineIndex: number, direction: TTimeDirection): voi
   const line = current[lineIndex];
   if (!line) return;
   const next = line.end_time + (direction === 'earlier' ? -step : step);
-  const blocked =
-    direction === 'earlier'
-      ? next <= line.start_time ||
-        next < (lineIndex > 0 ? current[lineIndex - 1].end_time : Number.NEGATIVE_INFINITY)
-      : next <= line.start_time ||
-        next > (current[lineIndex + 1]?.start_time ?? Number.POSITIVE_INFINITY);
+  // A neighbour the line already overlaps doesn't block it (getNeighbourBounds)
+  const { minStart, maxEnd } = getNeighbourBounds(current, lineIndex, line, 0);
+  const blocked = next <= line.start_time || next < minStart || next > maxEnd;
   if (blocked) {
     toast.push(makeEntryTimeShiftBlockedMessage());
     return;
@@ -612,7 +670,8 @@ export function adjustEndTime(lineIndex: number, direction: TTimeDirection): voi
   Service.dispatch(updateLineTiming({ lineIndex, startTime: line.start_time, endTime: next }));
 }
 
-/** Moves a whole line (start and end) by one step, without overlapping its neighbours. */
+/** Moves a whole line (start and end) by one step, without overlapping its neighbours -- unless it
+ * already overlaps one, which then doesn't block it. */
 export function adjustEntryTime(lineIndex: number, direction: TTimeDirection): void {
   const current = lines();
   const step = settings.get.timeAdjustmentStep();
@@ -621,10 +680,8 @@ export function adjustEntryTime(lineIndex: number, direction: TTimeDirection): v
   const delta = direction === 'earlier' ? -step : step;
   const startTime = line.start_time + delta;
   const endTime = line.end_time + delta;
-  const blocked =
-    direction === 'earlier'
-      ? startTime < (lineIndex > 0 ? current[lineIndex - 1].end_time : 0)
-      : endTime > (current[lineIndex + 1]?.start_time ?? Number.POSITIVE_INFINITY);
+  const { minStart, maxEnd } = getNeighbourBounds(current, lineIndex, line, 0);
+  const blocked = direction === 'earlier' ? startTime < minStart : endTime > maxEnd;
   if (blocked) {
     toast.push(makeEntryTimeShiftBlockedMessage());
     return;
@@ -866,6 +923,15 @@ export function focusSearchHeaderInput(kind: THeaderInput): void {
     pendingHeaderFocus = kind;
     return;
   }
+  // Still disabled from before the query that enables it renders (the replacement field, while
+  // ctrl+r puts the selected text in the empty query): a disabled input refuses focus, so it waits
+  // a frame for that render
+  if (el.disabled) {
+    requestAnimationFrame(() => {
+      if (!el.disabled) focusSearchHeaderInput(kind);
+    });
+    return;
+  }
   pendingHeaderFocus = null;
   el.focus();
   el.select();
@@ -880,8 +946,8 @@ function getSelectedQuery(): string | null {
 }
 
 /** Opens Find & Replace searching for the selected text if there is any (every line is listed
- * otherwise), with focus in the query input -- or, for `replace: true` (ctrl+r), in the
- * replacement input. While already open it does the same, keeping the query and results unless a
+ * otherwise), with focus in the query input -- or, for `replace: true` (ctrl+r) with text selected
+ * or a query already typed, in the replacement input. While already open it does the same, keeping the query and results unless a
  * selection replaces them. */
 export function openSearch({ replace }: { replace: boolean }): void {
   // Read before anything moves focus, which would drop the selection
@@ -890,7 +956,10 @@ export function openSearch({ replace }: { replace: boolean }): void {
   Service.dispatch(searchOpened({ lineNos: wasOpen ? [] : findResultLineNos('') }));
   if (selectedQuery !== null) setSearchQuery(selectedQuery);
   if (!wasOpen) media.pause();
-  focusSearchHeaderInput(replace ? 'replacement' : 'query');
+  // Ctrl+R goes to the replacement once there's something to replace: selected text, or a query
+  // already typed. Without either there's nothing to find yet, so it's the query field, as Ctrl+F
+  const hasQuery = Boolean(selectedQuery ?? Service.select(selectSearchQuery));
+  focusSearchHeaderInput(replace && hasQuery ? 'replacement' : 'query');
 }
 
 /** Closes Find & Replace and resets it, the table listing every line again. `restoreFocus` puts
@@ -900,12 +969,50 @@ export function openSearch({ replace }: { replace: boolean }): void {
 export function closeSearch({ restoreFocus = false }: { restoreFocus?: boolean } = {}): void {
   if (!Service.select(selectIsSearchOpen)) return;
   pendingHeaderFocus = null;
+  // Where the focused line sits on screen among the results, so it can stay right there once the
+  // table lists every line again
+  const anchor = restoreFocus ? getFocusedLineScreenTop() : null;
   Service.dispatch(searchClosed());
   if (!restoreFocus) return;
   // The table lists every line again from the next render: the line's row may only mount then
   requestAnimationFrame(() => {
-    goToLine('last', { seek: true });
+    // The table has just been put back where it was before the search: the line is scrolled to the
+    // place it had among the results. Without that place (it wasn't listed), it's revealed instead
+    // -- even when its input kept focus (Enter in a listed row)
+    const isKeptInPlace = anchor !== null && keepLineAtScreenTop(anchor);
+    goToLine('last', { seek: true, reveal: !isKeptInPlace });
   });
+}
+
+// The focused line's input and its top on screen, or null when it isn't rendered
+function getFocusedLineScreenTop(): {
+  lineIndex: number;
+  column: TInputColumn;
+  top: number;
+} | null {
+  const lineIndex = Service.select(selectFocusedLineIndex);
+  if (lineIndex === null) return null;
+  const column = Service.select(selectFocusedColumn) ?? modeColumn();
+  const el = getLineInput(lineIndex, column);
+  if (!el) return null;
+  return { lineIndex, column, top: el.getBoundingClientRect().top };
+}
+
+// Scrolls the table so a line's input is back at `top` on screen; false when it isn't rendered
+function keepLineAtScreenTop({
+  lineIndex,
+  column,
+  top,
+}: {
+  lineIndex: number;
+  column: TInputColumn;
+  top: number;
+}): boolean {
+  const el = getLineInput(lineIndex, column);
+  const container = el && getScrollParent(el);
+  if (!el || !container) return false;
+  container.scrollBy({ top: el.getBoundingClientRect().top - top, behavior: 'instant' });
+  return true;
 }
 
 /** Runs the search: the only place the result list is rebuilt, so edits made to the listed rows

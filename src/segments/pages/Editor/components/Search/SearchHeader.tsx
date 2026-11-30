@@ -1,12 +1,13 @@
 import { modal } from '@src/services/modal';
 import { editor } from '@src/services/project';
 import { CSSVar } from '@src/theme/utils';
+import { TButtonVariant } from '@src/toolkit/Button/types';
 import { useAppSelectors } from '@store/hooks';
 import Button from '@ui-toolkit/Button/Button';
 import { TIcon } from '@ui-toolkit/Icon/icons';
 import TextInput from '@ui-toolkit/TextInput';
-import Tooltip, { TooltipSimple } from '@ui-toolkit/Tooltip';
-import { type RefObject, useEffect } from 'react';
+import Tooltip, { TooltipComplex, TooltipKeystrokeHint } from '@ui-toolkit/Tooltip';
+import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 
@@ -36,6 +37,15 @@ type TSearchHeaderProps = {
 };
 
 /** Mounted only while Find & Replace is open: its fields, and the listeners that close it. */
+// Enter or Down in either field goes to the results, starting at the first one (nothing without
+// any)
+function goToResultsOnKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+  if (event.key !== 'Enter' && event.key !== 'ArrowDown') return;
+  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  editor.focusFirstSearchResult();
+}
+
 export function SearchHeader({ areaRef }: TSearchHeaderProps) {
   const { t } = useTranslation('editor');
   const [query, replacement, canReplaceAll] = useAppSelectors(
@@ -44,14 +54,24 @@ export function SearchHeader({ areaRef }: TSearchHeaderProps) {
     editor.selectCanReplaceAll
   );
 
-  // Esc closes it whatever has focus: in the capture phase on window, ahead of every other
-  // listener (an input, the character selector or a zone that would otherwise take the key)
+  // Esc closes it whatever has focus; in replace mode Ctrl+Enter replaces every match (it plays or
+  // pauses the video otherwise). In the capture phase on window, ahead of every other listener (an
+  // input, the character selector or a zone that would otherwise take the key -- the editor's own
+  // Ctrl+Enter included)
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        editor.closeSearch({ restoreFocus: true });
+        return;
+      }
+      const isCtrlEnter =
+        event.key === 'Enter' && event.ctrlKey && !event.shiftKey && !event.altKey;
+      if (!isCtrlEnter || !editor.get.isReplaceMode()) return;
       event.preventDefault();
       event.stopPropagation();
-      editor.closeSearch({ restoreFocus: true });
+      if (editor.get.canReplaceAll()) editor.replaceAllSearchMatches();
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
@@ -93,12 +113,7 @@ export function SearchHeader({ areaRef }: TSearchHeaderProps) {
           placeholder={t('findReplace.searchLabel')}
           value={query}
           onChange={(event) => editor.setSearchQuery(event.currentTarget.value)}
-          // Enter goes to the results, starting at the first one
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey) return;
-            event.preventDefault();
-            editor.focusFirstSearchResult();
-          }}
+          onKeyDown={goToResultsOnKeyDown}
         />
       </QueryField>
       <QueryField>
@@ -107,15 +122,40 @@ export function SearchHeader({ areaRef }: TSearchHeaderProps) {
           aria-label={t('findReplace.replaceLabel')}
           placeholder={t('findReplace.replaceLabel')}
           value={replacement}
+          // Nothing to replace until there's something to find
+          disabled={!query}
           onChange={(event) => editor.setSearchReplacement(event.currentTarget.value)}
+          onKeyDown={goToResultsOnKeyDown}
         />
       </QueryField>
-      <Tooltip label={<TooltipSimple>{t('findReplace.replaceAll')}</TooltipSimple>}>
+      <Tooltip
+        label={
+          <TooltipComplex title={t('findReplace.replaceAll')}>
+            <TooltipKeystrokeHint keys={['Ctrl', 'Enter']} />
+          </TooltipComplex>
+        }
+      >
         <Button
           icon={TIcon.REPLACE_ALL}
+          variant={TButtonVariant.TRANSPARENT}
           aria-label={t('findReplace.replaceAll')}
           disabled={!canReplaceAll}
           onClick={() => editor.replaceAllSearchMatches()}
+        />
+      </Tooltip>
+      <Tooltip
+        label={
+          <TooltipComplex title={t('findReplace.close')}>
+            <TooltipKeystrokeHint keys={['Esc']} />
+          </TooltipComplex>
+        }
+      >
+        <Button
+          icon={TIcon.CROSS}
+          variant={TButtonVariant.TRANSPARENT}
+          aria-label={t('findReplace.close')}
+          // Focus goes back to the line the user was on, as with Esc
+          onClick={() => editor.closeSearch({ restoreFocus: true })}
         />
       </Tooltip>
     </Header>

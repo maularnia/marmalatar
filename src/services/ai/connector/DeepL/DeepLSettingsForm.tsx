@@ -1,3 +1,4 @@
+import { useDebouncedCallback } from '@utils/useDebouncedCallback';
 import { useAppSelectors } from '@store/hooks';
 import { ai } from '@src/services/ai';
 import { aiClients } from '@src/services/ai/connector/clients';
@@ -102,8 +103,6 @@ export default function DeepLSettingsForm({ onSettingsValidChange }: AiClientSet
   const onSettingsValidChangeRef = useRef(onSettingsValidChange);
   onSettingsValidChangeRef.current = onSettingsValidChange;
 
-  const commitDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reconnectDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // API key value the current `connected` status actually verified -- lets the reconnect-debounce
   // effect below tell "key genuinely changed" apart from "this effect just re-ran for some
   // unrelated reason", so a green status stays stale until the key really changes.
@@ -167,16 +166,28 @@ export default function DeepLSettingsForm({ onSettingsValidChange }: AiClientSet
     onSettingsValidChangeRef.current(isValid);
   }, [isValid]);
 
+  // The context-window re-estimate after a settings commit: at most every
+  // SETTINGS_COMMIT_DEBOUNCE_MS, and still run if settings close meanwhile
+  const reestimate = useDebouncedCallback(
+    () => void ai.estimateContextWindowUsage(),
+    SETTINGS_COMMIT_DEBOUNCE_MS,
+    { onUnmount: 'flush' }
+  );
+  // Re-ping with the latest apiKey, at most every RECONNECT_DEBOUNCE_MS; dropped when the form closes
+  const reconnect = useDebouncedCallback((apiKey: string) => {
+    if (validateApiKey(apiKey)) return;
+    if (connectionStatusRef.current === 'connected' && lastVerifiedApiKeyRef.current === apiKey) {
+      return;
+    }
+    void handleConnect();
+  }, RECONNECT_DEBOUNCE_MS);
   // Commit valid settings to the client (cache + direct electron-bridge persistence), and
   // debounce a context-window re-estimate -- the app never sees these values, only that a
   // commit happened (via the re-estimate below).
   useEffect(() => {
     if (!isValid) return;
     client.setCurrentSettings(getValues());
-    if (commitDebounceRef.current) clearTimeout(commitDebounceRef.current);
-    commitDebounceRef.current = setTimeout(() => {
-      void ai.estimateContextWindowUsage();
-    }, SETTINGS_COMMIT_DEBOUNCE_MS);
+    reestimate();
   }, [
     isValid,
     values.api_key,
@@ -185,6 +196,7 @@ export default function DeepLSettingsForm({ onSettingsValidChange }: AiClientSet
     values.lines_per_request,
     values.glossary_id,
     getValues,
+    reestimate,
   ]);
 
   // Re-ping/re-list-glossaries after the user finishes editing the API key, decoupled from the
@@ -193,19 +205,8 @@ export default function DeepLSettingsForm({ onSettingsValidChange }: AiClientSet
   // verified -- this effect's dependency also fires once on initial mount, which the hydration
   // effect above already handled (live connect or stale reuse).
   useEffect(() => {
-    if (reconnectDebounceRef.current) clearTimeout(reconnectDebounceRef.current);
-    reconnectDebounceRef.current = setTimeout(() => {
-      const apiKey = values.api_key ?? '';
-      if (validateApiKey(apiKey)) return;
-      if (connectionStatusRef.current === 'connected' && lastVerifiedApiKeyRef.current === apiKey) {
-        return;
-      }
-      void handleConnect();
-    }, RECONNECT_DEBOUNCE_MS);
-    return () => {
-      if (reconnectDebounceRef.current) clearTimeout(reconnectDebounceRef.current);
-    };
-  }, [values.api_key, handleConnect]);
+    reconnect(values.api_key ?? '');
+  }, [values.api_key, handleConnect, reconnect]);
 
   return (
     <>

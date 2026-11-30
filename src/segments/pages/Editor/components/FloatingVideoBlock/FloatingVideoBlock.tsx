@@ -58,8 +58,6 @@ const OverflowContainer = styled.div`
   align-items: center;
 `;
 
-const estimatedRowHeight = 100;
-
 type FloatingVideoBlockProps = {
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   virtualizedListRef: RefObject<VirtualizedListHandle | null>;
@@ -166,50 +164,24 @@ export default function FloatingVideoBlock({
     return () => scrollContainer.removeEventListener('scroll', handleScroll);
   }, [scrollContainerRef, virtualizedListRef, isLargeScreen, isCollapsed]);
 
+  // The table scrolls to a line only through editor.goToLine, which brings it into the scroll
+  // container's view below this padding: the padding keeps this block out of that view, so a line
+  // lands among the rows in sight rather than behind the block
   useEffect(() => {
-    if (focusedItemIndex < 0) return;
-    requestAnimationFrame(() => {
-      if (
-        !virtualizedListRef.current ||
-        !scrollContainerRef.current ||
-        !videoContainerRef.current ||
-        !media.getVideoElement()
-      )
-        return;
-      // Only while focus is in the rows: the focused line can also change position without being
-      // moved to (it reappears in the list as a search query changes, while the search field
-      // above keeps focus), and the list mustn't jump to it then
-      const activeElement = document.activeElement;
-      if (
-        !scrollContainerRef.current.contains(activeElement) ||
-        videoContainerRef.current.contains(activeElement)
-      )
-        return;
-      const listOffsetTop = virtualizedListRef.current.getListOffsetTop();
-      const focusedLineTop =
-        listOffsetTop + virtualizedListRef.current.getElementPositionByIndex(focusedItemIndex);
-      const scrollTop = scrollContainerRef.current.scrollTop;
-      const focusedLineScreenTop = focusedLineTop - scrollTop;
-      const videoVisibleBottom =
-        videoContainerRef.current.offsetHeight - videoContainerShiftRef.current;
-      const viewportHeight = scrollContainerRef.current.clientHeight;
-      const bottomMargin = estimatedRowHeight;
-
-      if (focusedLineScreenTop < videoVisibleBottom) {
-        scrollContainerRef.current.scrollTo({
-          top: focusedLineTop - videoContainerRef.current.offsetHeight,
-          // Instant: smooth scrolling lags behind fast line switching (a held Ctrl+Down), leaving
-          // the next lines outside the rendered window
-          behavior: 'instant',
-        });
-      } else if (focusedLineScreenTop > viewportHeight - bottomMargin) {
-        scrollContainerRef.current.scrollTo({
-          top: focusedLineTop - (viewportHeight - bottomMargin),
-          behavior: 'instant',
-        });
-      }
-    });
-  }, [focusedItemIndex, scrollContainerRef, virtualizedListRef]);
+    const scrollContainer = scrollContainerRef.current;
+    const block = videoContainerRef.current;
+    if (!scrollContainer || !block) return;
+    const update = () => {
+      scrollContainer.style.scrollPaddingTop = `${block.offsetHeight}px`;
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(block);
+    return () => {
+      observer.disconnect();
+      scrollContainer.style.scrollPaddingTop = '';
+    };
+  }, [scrollContainerRef]);
 
   useEffect(() => {
     videoContainerShiftRef.current = 0;

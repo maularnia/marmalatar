@@ -135,8 +135,8 @@ export function EditorControls() {
             </Tooltip>
           </PanelSection>
         )}
-        {/* Find & Replace. A press here isn't "outside" the overlay (see SearchHeader), so
-            its button can act on it while it's open instead of closing it first */}
+        {/* Finding lines: Find & Replace, and Go to. A press here isn't "outside" the overlay (see
+            SearchHeader), so its button can act on it while it's open instead of closing it first */}
         <PanelSection data-search-control>
           {/* One button: opens Find & Replace, closes it while open. Its icon shows the mode the
               overlay is in -- search, or replace once there's a replacement */}
@@ -160,27 +160,28 @@ export function EditorControls() {
               }
             />
           </Tooltip>
+          {/* Go to acts on the whole table: not over Find & Replace's results */}
+          {!isSearchOpen && (
+            <Tooltip
+              side="right"
+              label={
+                <TooltipComplex title={t('editorControls.goToLine')}>
+                  <TooltipKeystrokeHint keys={['Ctrl', 'G']} />
+                </TooltipComplex>
+              }
+            >
+              <PanelButton
+                disabled={isBusy || lineCount === 0}
+                icon={TIcon.TARGET}
+                onClick={() => void editor.openGoToLine()}
+              />
+            </Tooltip>
+          )}
         </PanelSection>
         {/* Under Find & Replace only its own button is offered: everything else acts on the
             table it covers */}
         {!isSearchOpen && (
           <>
-            <PanelSection>
-              <Tooltip
-                side="right"
-                label={
-                  <TooltipComplex title={t('editorControls.goToLine')}>
-                    <TooltipKeystrokeHint keys={['Ctrl', 'G']} />
-                  </TooltipComplex>
-                }
-              >
-                <PanelButton
-                  disabled={isBusy || lineCount === 0}
-                  icon={TIcon.TARGET}
-                  onClick={() => void editor.openGoToLine()}
-                />
-              </Tooltip>
-            </PanelSection>
             {showAiControls && (
               <PanelSection>
                 {/* A running bulk translation takes the place of both translate buttons: its

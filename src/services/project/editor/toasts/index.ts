@@ -1,6 +1,7 @@
 import i18n from '@src/i18n';
 import type { TToastParams } from '@src/services/toast';
 import { TMessageType } from '@src/types';
+import type { TSplitDecline } from '@utils/tempo';
 
 // The editor service's toasts: each builder returns a toast's params, translated when it's called,
 // for the caller to show with toast.push(...).
@@ -132,5 +133,25 @@ export function makeTempoAutoFixFailedMessage(message: string): TToastParams {
     type: TMessageType.ERROR,
     title: tErrors('tempoAutoFixFailed.title'),
     message,
+  };
+}
+
+// Seconds, as the tempo settings and stats show durations
+const toSeconds = (ms: number) => (ms / 1000).toFixed(2);
+
+/** Why the razor didn't split a line */
+export function makeLineSplitDeclinedMessage(decline: TSplitDecline): TToastParams {
+  return {
+    type: TMessageType.ERROR,
+    title: tErrors('lineSplitDeclined.title'),
+    message:
+      decline.reason === 'tooShortForTempo'
+        ? tErrors('lineSplitDeclined.tooShortForTempo', {
+            duration: toSeconds(decline.durationMs),
+            required: toSeconds(decline.requiredMs),
+            minDuration: toSeconds(decline.minDurationMs),
+            gap: toSeconds(decline.gapMs),
+          })
+        : tErrors('lineSplitDeclined.emptyHalf'),
   };
 }
