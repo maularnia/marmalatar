@@ -351,12 +351,14 @@ export function buildReactSelectComponents<T extends TOptionSelect>() {
       </StyledDropdown>
     ),
 
-    DropdownIndicator: ({ selectProps }: DropdownIndicatorProps<T>) => (
-      <Icon
-        icon={selectProps.menuIsOpen ? TIcon.ARROW_TOGGLE_UP : TIcon.ARROW_TOGGLE_DOWN}
-        size={TIconSize.S}
-      />
-    ),
+    // No arrow on a disabled select: it can't open, and the arrow would suggest it can
+    DropdownIndicator: ({ selectProps, isDisabled }: DropdownIndicatorProps<T>) =>
+      isDisabled ? null : (
+        <Icon
+          icon={selectProps.menuIsOpen ? TIcon.ARROW_TOGGLE_UP : TIcon.ARROW_TOGGLE_DOWN}
+          size={TIconSize.S}
+        />
+      ),
 
     IndicatorSeparator: () => null,
   } as const;

@@ -1,11 +1,12 @@
 import { modal } from '@src/services/modal';
 import { editor } from '@src/services/project';
 import { CSSVar } from '@src/theme/utils';
+import { TButtonVariant } from '@src/toolkit/Button/types';
 import { useAppSelectors } from '@store/hooks';
 import Button from '@ui-toolkit/Button/Button';
 import { TIcon } from '@ui-toolkit/Icon/icons';
 import TextInput from '@ui-toolkit/TextInput';
-import Tooltip, { TooltipSimple } from '@ui-toolkit/Tooltip';
+import Tooltip, { TooltipComplex, TooltipKeystrokeHint, TooltipSimple } from '@ui-toolkit/Tooltip';
 import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
@@ -111,6 +112,8 @@ export function SearchHeader({ areaRef }: TSearchHeaderProps) {
           aria-label={t('findReplace.replaceLabel')}
           placeholder={t('findReplace.replaceLabel')}
           value={replacement}
+          // Nothing to replace until there's something to find
+          disabled={!query}
           onChange={(event) => editor.setSearchReplacement(event.currentTarget.value)}
           onKeyDown={goToResultsOnKeyDown}
         />
@@ -121,6 +124,21 @@ export function SearchHeader({ areaRef }: TSearchHeaderProps) {
           aria-label={t('findReplace.replaceAll')}
           disabled={!canReplaceAll}
           onClick={() => editor.replaceAllSearchMatches()}
+        />
+      </Tooltip>
+      <Tooltip
+        label={
+          <TooltipComplex title={t('findReplace.close')}>
+            <TooltipKeystrokeHint keys={['Esc']} />
+          </TooltipComplex>
+        }
+      >
+        <Button
+          icon={TIcon.CROSS}
+          variant={TButtonVariant.TRANSPARENT}
+          aria-label={t('findReplace.close')}
+          // Focus goes back to the line the user was on, as with Esc
+          onClick={() => editor.closeSearch({ restoreFocus: true })}
         />
       </Tooltip>
     </Header>

@@ -906,6 +906,15 @@ export function focusSearchHeaderInput(kind: THeaderInput): void {
     pendingHeaderFocus = kind;
     return;
   }
+  // Still disabled from before the query that enables it renders (the replacement field, while
+  // ctrl+r puts the selected text in the empty query): a disabled input refuses focus, so it waits
+  // a frame for that render
+  if (el.disabled) {
+    requestAnimationFrame(() => {
+      if (!el.disabled) focusSearchHeaderInput(kind);
+    });
+    return;
+  }
   pendingHeaderFocus = null;
   el.focus();
   el.select();

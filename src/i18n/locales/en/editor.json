@@ -41,7 +41,8 @@
     "replaceAll": "Replace all",
     "noResults": "Nothing found",
     "enterToReplace": "Press <key>Enter</key> to replace\nwith “<text>{{text}}</text>”",
-    "enterToGoToLine": "Press <key>Enter</key> to go to line\nand close search"
+    "enterToGoToLine": "Press <key>Enter</key> to go to line\nand close search",
+    "close": "Close search"
   },
   "buildingTable": "Building subtitle table"
 }
