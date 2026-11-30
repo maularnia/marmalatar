@@ -70,6 +70,7 @@ import {
   selectFocusedLineIndex,
   selectFrozenLineNumbers,
   selectIsEditMode,
+  selectIsTableLocked,
   selectLines,
   setEditorMode,
   setFocusedColumn,
@@ -438,7 +439,10 @@ export function navigateLine(
   return true;
 }
 
+/** Plays from the focused line, or pauses. Never while the table's measuring pass after a project
+ * opens locks the editor: the video stays stopped until the project is ready to work on. */
 export function playFocusedLine(): void {
+  if (Service.select(selectIsTableLocked)) return;
   const focusedLineIndex = Service.select(selectFocusedLineIndex);
   if (focusedLineIndex === null || !lines()[focusedLineIndex]) return;
   media.seekToLine(focusedLineIndex);

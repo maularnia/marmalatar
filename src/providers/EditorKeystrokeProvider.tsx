@@ -487,7 +487,8 @@ function EditorShortcuts() {
     action: (event: KeyboardEvent) => void
   ) => {
     useAppKeystroke(keystroke, (event) => {
-      if (ai.get.isBusy()) return;
+      // Also off while the table's measuring pass after a project opens locks the editor
+      if (ai.get.isBusy() || editor.get.isTableLocked()) return;
       action(event);
     });
   };
