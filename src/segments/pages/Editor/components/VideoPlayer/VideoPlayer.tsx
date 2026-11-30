@@ -450,6 +450,8 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     >
       {!isControlBarInShell && controlBar}
       <VideoPlayerShell
+        // Its progress bar grows while it's hovered (VideoProgressBar)
+        data-video-player
         $hidden={effectiveCollapsed}
         className={classNames({ isSmallScreen })}
         style={{ aspectRatio }}

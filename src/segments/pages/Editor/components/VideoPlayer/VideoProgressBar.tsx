@@ -12,6 +12,20 @@ const Root = styled.div`
   position: relative;
   cursor: pointer;
   touch-action: none;
+
+  /* Thin while the player is left alone; full height while it's hovered or the bar is dragged
+     (the drag goes on outside the player). Doubled to outweigh the bar's own size rule */
+  && > .size-${TProgressBarSize.MEDIUM} {
+    height: ${CSSVar('size4')};
+    transition: height 0.15s ease;
+  }
+  [data-video-player]:hover
+    &&
+    > .size-${TProgressBarSize.MEDIUM},
+    &&.isSeeking
+    > .size-${TProgressBarSize.MEDIUM} {
+    height: ${CSSVar('size10')};
+  }
 `;
 
 // Mirrors Tooltip.tsx's Content/TooltipRoot box styling (background, blur, radius, padding, text)
@@ -93,6 +107,7 @@ export default function VideoProgressBar() {
     };
     const handlePointerUp = () => {
       isSeekingRef.current = false;
+      barRef.current?.classList.remove('isSeeking');
     };
 
     window.addEventListener('pointermove', handlePointerMove);
@@ -111,6 +126,7 @@ export default function VideoProgressBar() {
         // A drag across the bar seeks: it must not start a text selection on its way out of it
         event.preventDefault();
         isSeekingRef.current = true;
+        event.currentTarget.classList.add('isSeeking');
         seekToClientX(event.clientX);
         updateTooltip(event.clientX, true);
         event.currentTarget.setPointerCapture(event.pointerId);
