@@ -31,7 +31,7 @@ import { useSpellchecker } from './useSpellchecker';
 const SPELLCHECK_DEBOUNCE_MS = 300;
 // How long the editor has to keep focus before its text is checked: moving quickly through lines
 // (holding Up/Down) focuses each one in passing, and none of those should start a check
-const FOCUS_SPELLCHECK_DELAY_MS = 100;
+const FOCUS_SPELLCHECK_DELAY_MS = 500;
 
 // How long the text caret must stay inside a mark before the suggestions panel opens. Closing is
 // always immediate (no symmetric delay) -- see the selectionchange effect below.
