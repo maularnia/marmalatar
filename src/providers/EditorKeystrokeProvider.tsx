@@ -325,6 +325,16 @@ const myShortcuts = {
     group: 'Workspace',
     type: ShortcutType.REGULAR,
   },
+  goToLine: {
+    keyCombo: 'ctrl+g',
+    name: 'Go to line',
+    description: 'Asks for a line number and moves focus to that line',
+    scope: ShortcutScope.GLOBAL,
+    priority: 100,
+    status: ShortcutStatus.ENABLED,
+    group: 'Workspace',
+    type: ShortcutType.REGULAR,
+  },
   openFind: {
     keyCombo: 'ctrl+f',
     name: 'Find',
@@ -477,7 +487,8 @@ function EditorShortcuts() {
     action: (event: KeyboardEvent) => void
   ) => {
     useAppKeystroke(keystroke, (event) => {
-      if (ai.get.isBusy()) return;
+      // Also off while the table's measuring pass after a project opens locks the editor
+      if (ai.get.isBusy() || editor.get.isTableLocked()) return;
       action(event);
     });
   };
@@ -494,7 +505,7 @@ function EditorShortcuts() {
     });
   };
 
-  // ctrl+2's real target: prefer the already-focused line (with editor.focusLine's
+  // ctrl+2's real target: prefer the already-focused line (with editor.goToLine's
   // richer cursor/scroll treatment) and only fall back to the zone's own ref (row 0's output
   // column, seeded by EditorTableLine, or whatever was last focused) when nothing was focused yet.
   // Registered once -- the closure below reads focus state fresh from the store when it actually
@@ -505,7 +516,7 @@ function EditorShortcuts() {
       const focusedColumn = editor.get.focusedColumn();
       if (
         focusedLineIndex !== null &&
-        editor.focusLine(focusedLineIndex, focusedColumn ?? undefined)
+        editor.goToLine(focusedLineIndex, { column: focusedColumn ?? undefined })
       )
         return;
       const el = zoneRef.current;
@@ -707,6 +718,11 @@ function EditorShortcuts() {
   useTableKeystroke('toggleEditMode', (event) => {
     event.preventDefault();
     editor.toggleEditMode();
+  });
+
+  useTableKeystroke('goToLine', (event) => {
+    event.preventDefault();
+    void editor.openGoToLine();
   });
 
   useGuardedKeystroke('openFind', (event) => {

@@ -97,12 +97,15 @@ type TEditorTableHeaderProps = {
 export const EditorTableHeader = ({ readOnly = false }: TEditorTableHeaderProps) => {
   const { t } = useTranslation('editor');
   const languageOptions = useLanguageOptions();
-  const [sourceLanguage, targetLanguage, isEditMode, isBusy] = useAppSelectors(
+  const [sourceLanguage, targetLanguage, isEditMode, isAiBusy, isTableLocked] = useAppSelectors(
     projects.selectSourceLanguage,
     projects.selectTargetLanguage,
     editor.selectIsEditMode,
-    ai.selectIsBusy
+    ai.selectIsBusy,
+    editor.selectIsTableLocked
   );
+  // The table's measuring pass after a project opens locks editing like a running translation does
+  const isBusy = isAiBusy || isTableLocked;
   return (
     <Row>
       <Cell>

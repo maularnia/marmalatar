@@ -115,6 +115,7 @@ export enum TIcon {
   WIDTH = 'width',
   LINE_SIZE = 'line-size',
   INTERVAL = 'interval',
+  TARGET = 'target',
   PLAY = 'play',
   PLAYBACK_STOP = 'playback-stop',
   MOVE_X = 'move-x',

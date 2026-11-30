@@ -38,6 +38,7 @@ import {
 } from '../slice';
 import { TCleanupFormValues } from './dialogs/cleanup/CleanupDialog';
 import { confirmCleanup } from './dialogs/cleanup/cleanupConfirmation';
+import { askForLineNumber } from './dialogs/goToLine/goToLineConfirmation';
 import { confirmCopyAllSourceToOutput } from './dialogs/copyAllSourceToOutput/copyAllSourceToOutputConfirmation';
 import { confirmCopyOverride } from './dialogs/copyOverride/copyOverrideConfirmation';
 import type { TInputColumn, TSubtitleLine } from '@src/types';
@@ -69,6 +70,7 @@ import {
   selectFocusedLineIndex,
   selectFrozenLineNumbers,
   selectIsEditMode,
+  selectIsTableLocked,
   selectLines,
   setEditorMode,
   setFocusedColumn,
@@ -188,36 +190,58 @@ function setFocusedLine(lineIndex: number | null): void {
 // The column the current mode edits: edit mode hides the output column.
 const modeColumn = (): TSearchColumn => (Service.select(selectIsEditMode) ? 'source' : 'output');
 
-/** Makes a line (and column) the focused one, moving DOM focus to its input unless the input
- * already has it. `column` defaults to the one the current mode edits (source in edit mode, output
- * in translation mode). Returns whether the input exists (is rendered). `focusLine(null)` only
- * clears the focused column (the focus left the line's inputs), keeping the focused line. */
-export function focusLine(lineIndex: null): void;
-export function focusLine(
-  lineIndex: number,
-  column?: TInputColumn,
-  selectAll?: boolean,
-  caretEntry?: TCaretEntry
-): boolean;
-export function focusLine(
-  lineIndex: number | null,
-  column: TInputColumn = modeColumn(),
-  selectAll = false,
-  caretEntry?: TCaretEntry
+type TGoToLineOptions = {
+  /** The column to focus. Defaults to the one the current mode edits (source in edit mode, output
+   * in translation mode); for `'last'`, to the column last focused */
+  column?: TInputColumn;
+  /** Selects the column's whole text instead of putting the caret at its end */
+  selectAll?: boolean;
+  /** Puts the caret at this on-screen position instead (moving between lines by arrow keys) */
+  caretEntry?: TCaretEntry;
+  /** Also seeks the video to the line, for jumps the row's own onFocus seek won't follow: the input
+   * may already have focus, or (off screen) only get it once its row mounts */
+  seek?: boolean;
+};
+
+/** Goes to a line: makes it (and a column) the focused one, moving DOM focus to its input unless the
+ * input already has it, and so scrolling the table to it. A line scrolled out of the table still
+ * becomes focused, which pins it, and its input takes focus as soon as it mounts.
+ * - a line index: that line. Returns whether its input exists (is rendered)
+ * - `'last'`: wherever the user last was, falling back to the first line when nothing was focused
+ *   yet (an overlay just closed, a project just opened). Returns false when there are no lines
+ * - `null`: only clears the focused column (the focus left the line's inputs), keeping the line */
+export function goToLine(target: null): void;
+export function goToLine(target: number | 'last', options?: TGoToLineOptions): boolean;
+export function goToLine(
+  target: number | 'last' | null,
+  options: TGoToLineOptions = {}
 ): boolean | void {
-  if (lineIndex === null) {
+  if (target === null) {
     Service.dispatch(setFocusedColumn(null));
     return;
   }
-  if (!lines()[lineIndex]) return false;
-  const el = getLineInput(lineIndex, column);
+  if (target === 'last') {
+    const focusedLineIndex = Service.select(selectFocusedLineIndex);
+    // The remembered line, in its column, even when it isn't rendered (it's pinned, or waits for the
+    // table): only a line that's gone falls back to the first
+    if (focusedLineIndex !== null && lines()[focusedLineIndex]) {
+      const column = options.column ?? Service.select(selectFocusedColumn) ?? undefined;
+      return goToLine(focusedLineIndex, { ...options, column });
+    }
+    if (lines().length === 0) return false;
+    return goToLine(0, options);
+  }
+  const { column = modeColumn(), selectAll = false, caretEntry, seek = false } = options;
+  if (!lines()[target]) return false;
+  const el = getLineInput(target, column);
+  if (seek) media.seekToLine(target);
   if (!el) {
     // A line scrolled out of the virtualized list has no input, but still becomes focused -- which
     // pins it, so the list mounts it on the next render. DOM focus follows once it's there:
     // otherwise it stays on the previous row, which unmounts as it scrolls away, and focus drops
     // out of the editor (a held Ctrl+Down used to stop that way).
-    setFocusedLine(lineIndex);
-    pendingFocus = { lineIndex, column, selectAll, caretEntry };
+    setFocusedLine(target);
+    pendingFocus = { lineIndex: target, column, selectAll, caretEntry };
     return false;
   }
   // The newest request wins: an older one waiting for its row must not fire later
@@ -227,9 +251,27 @@ export function focusLine(
   if (selectAll || !el.contains(document.activeElement)) {
     focusInput(el, column, selectAll, caretEntry);
   }
-  setFocusedLine(lineIndex);
+  setFocusedLine(target);
   Service.dispatch(setFocusedColumn(column));
   return true;
+}
+
+/** Asks for a line number (the Go to dialog, Ctrl+G) and goes to that line, with the video seeked
+ * there. The dialog resolves after its exit animation, once its focus trap has handed focus back,
+ * so the line's input can take it. */
+export async function openGoToLine(): Promise<void> {
+  const lineCount = lines().length;
+  if (lineCount === 0) return;
+  const lineNo = await askForLineNumber(lineCount);
+  // Dismissed: back to where the user was -- not to the control panel button the dialog's focus
+  // trap would hand focus back to
+  if (lineNo === null) {
+    goToLine('last');
+    return;
+  }
+  // By the number the table shows; the lines are numbered from 1, so that's its index otherwise
+  const foundIndex = lines().findIndex((line) => line.line_no === lineNo);
+  goToLine(foundIndex >= 0 ? foundIndex : lineNo - 1, { seek: true });
 }
 
 // Moves DOM focus into a line's input: the caret at the end of a text column (or all of it
@@ -259,7 +301,7 @@ function focusInput(
 // input registers (registerLineInput), not after a guessed number of frames. Any newer focus request
 // replaces it, and it's dropped if the focused line moves on before the input appears.
 // `recover` marks one registerLineInput left for an input that unmounted with focus, rather than
-// a focusLine request: it only applies while focus is still nowhere.
+// a goToLine request: it only applies while focus is still nowhere.
 let pendingFocus: {
   lineIndex: number;
   column: TInputColumn;
@@ -296,29 +338,13 @@ export function clearPendingFocus(): void {
   pendingFocus = null;
 }
 
-/** Refocuses whatever was last focused, falling back to the first line's input for the current
- * mode if nothing was focused yet or the editor has no lines. Returns whether
- * it actually found something to focus. */
-// Shared by "an overlay just closed" and "a project just opened": prefer wherever the user last
-// was, and otherwise land on the first line's first available input -- output normally, source
-// when edit mode hides the output column.
-export function focusEditor(): boolean {
-  const focusedLineIndex = Service.select(selectFocusedLineIndex);
-  const focusedColumn = Service.select(selectFocusedColumn);
-  if (focusedLineIndex !== null && focusLine(focusedLineIndex, focusedColumn ?? undefined)) {
-    return true;
-  }
-  if (lines().length === 0) return false;
-  return focusLine(0);
-}
-
 // Several operations (split/merge/insert/remove line, undo/redo) dispatch a change that bumps the
 // render epoch, which remounts every visible row (see VirtualizedList's epoch-keyed Slots) -- that
 // destroys whatever was focused, so the refocus has to happen on the next frame, after the remount
 // has actually happened. Centralized here so every such operation recovers the same way.
 function refocusLineAfterRender(lineIndex: number, column?: TInputColumn): void {
   requestAnimationFrame(() => {
-    focusLine(lineIndex, column);
+    goToLine(lineIndex, { column });
   });
 }
 
@@ -351,11 +377,11 @@ export function switchColumn(direction: 'left' | 'right'): void {
   const displayed = displayedLineIndices();
   const focusedLineIndex = Service.select(selectFocusedLineIndex);
   if (focusedLineIndex === null || !displayed.includes(focusedLineIndex)) {
-    if (displayed.length > 0) focusLine(displayed[0], target);
+    if (displayed.length > 0) goToLine(displayed[0], { column: target });
     return;
   }
   if (!focusedColumn && !Service.select(selectIsSearchOpen)) return;
-  focusLine(focusedLineIndex, target);
+  goToLine(focusedLineIndex, { column: target });
 }
 
 function hasSelectedTextInElement(element: HTMLElement): boolean {
@@ -368,7 +394,7 @@ function hasSelectedTextInElement(element: HTMLElement): boolean {
 }
 
 // Where the caret goes in a text input entered by moving between lines: its x, on which line
-export type TCaretEntry = { x: number; line: 'first' | 'last' };
+type TCaretEntry = { x: number; line: 'first' | 'last' };
 
 // Project indices of the lines the table lists (Find & Replace's results while it's open)
 function displayedLineIndices(): number[] {
@@ -397,7 +423,7 @@ export function navigateLine(
   const position = lineIndex == null ? -1 : displayed.indexOf(lineIndex);
   if (position < 0) {
     if (displayed.length === 0) return false;
-    focusLine(displayed[0], column);
+    goToLine(displayed[0], { column });
     media.seekToLine(displayed[0]);
     return true;
   }
@@ -408,12 +434,15 @@ export function navigateLine(
     caretX === null ? undefined : { x: caretX, line: direction === 'up' ? 'last' : 'first' };
   const selectAll =
     !caretEntry && focusedColumn === 'output' && hasSelectedTextInElement(activeElement);
-  focusLine(targetIndex, column, selectAll, caretEntry);
+  goToLine(targetIndex, { column, selectAll, caretEntry });
   media.seekToLine(targetIndex);
   return true;
 }
 
+/** Plays from the focused line, or pauses. Never while the table's measuring pass after a project
+ * opens locks the editor: the video stays stopped until the project is ready to work on. */
 export function playFocusedLine(): void {
+  if (Service.select(selectIsTableLocked)) return;
   const focusedLineIndex = Service.select(selectFocusedLineIndex);
   if (focusedLineIndex === null || !lines()[focusedLineIndex]) return;
   media.seekToLine(focusedLineIndex);
@@ -468,7 +497,7 @@ export async function copySourceToOutput(lineIndex: number): Promise<void> {
     }
   }
   updateLineText({ lineIndex, text: line.input ?? '', column: 'output' });
-  focusLine(lineIndex, 'output', true);
+  goToLine(lineIndex, { column: 'output', selectAll: true });
   toast.push(makeTextCopiedMessage());
 }
 
@@ -532,12 +561,12 @@ export function toggleCompleted(lineIndex: number): void {
   Service.dispatch(setLineCompleted({ lineIndex, completed }));
   if (completed) {
     // Marking complete advances to the next line.
-    if (current[lineIndex + 1]) focusLine(lineIndex + 1);
+    if (current[lineIndex + 1]) goToLine(lineIndex + 1);
   } else {
     // Un-completing is a correction -- clicking the toggle itself moved DOM focus away from the
     // line's input, so restore it to whatever column was last focused rather than leaving focus
     // stranded on the toggle button.
-    focusLine(lineIndex, focusedColumn ?? undefined);
+    goToLine(lineIndex, { column: focusedColumn ?? undefined });
   }
 }
 
@@ -644,7 +673,7 @@ export async function cleanup(): Promise<void> {
   // Cleanup can drop lines/renumber, which may bump renderEpoch and remount visible rows -- wait a
   // frame before refocusing, same as refocusLineAfterRender does for other structural changes.
   requestAnimationFrame(() => {
-    focusEditor();
+    goToLine('last');
   });
 }
 
@@ -790,7 +819,7 @@ export async function saveCharacterName(from: string, to: string): Promise<boole
 // ── Find & Replace ───────────────────────────────────────────────────────────
 
 // Find & Replace lists the lines it finds in place of every line: the same table, rows, input
-// registry and focus as the editor, so its rows are focused and navigated by focusLine and
+// registry and focus as the editor, so its rows are focused and navigated by goToLine and
 // navigateLine (which walk the listed lines). What's its own is the search and the header inputs.
 // Lines are edited through the editor's reducers, so every change lands in the same undo history.
 
@@ -875,9 +904,7 @@ export function closeSearch({ restoreFocus = false }: { restoreFocus?: boolean }
   if (!restoreFocus) return;
   // The table lists every line again from the next render: the line's row may only mount then
   requestAnimationFrame(() => {
-    if (!focusEditor()) return;
-    const focusedLineIndex = Service.select(selectFocusedLineIndex);
-    if (focusedLineIndex !== null) media.seekToLine(focusedLineIndex);
+    goToLine('last', { seek: true });
   });
 }
 
@@ -893,8 +920,7 @@ export function focusFirstSearchResult(): void {
   if (!Service.select(selectSearchQuery)) return;
   const [lineIndex] = displayedLineIndices();
   if (lineIndex === undefined) return;
-  focusLine(lineIndex);
-  media.seekToLine(lineIndex);
+  goToLine(lineIndex, { seek: true });
 }
 
 /** Replaces one highlighted match (the range is in the line's current text) with the replacement.

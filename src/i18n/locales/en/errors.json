@@ -179,5 +179,9 @@
   },
   "healthBeaconFailed": {
     "title": "Video health check failed"
+  },
+  "goToLine": {
+    "required": "Enter a line number",
+    "range": "Enter a line from 1 to {{count}}"
   }
 }

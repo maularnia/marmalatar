@@ -102,5 +102,10 @@
     "message_many": "Piersanaž budzie vydaleny z pula i z usich {{count}} radkoŭ, da jakich jon pryznačany.",
     "message_other": "Piersanaž budzie vydaleny z pula i z usich {{count}} radka, da jakich jon pryznačany.",
     "confirmButton": "Vydalić"
+  },
+  "goToLine": {
+    "title": "Pierajści",
+    "inputLabel": "Numar radka",
+    "confirmButton": "Pierajści"
   }
 }

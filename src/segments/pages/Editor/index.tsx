@@ -1,4 +1,6 @@
 import { media } from '@src/services/media';
+import { menu } from '@src/services/menu';
+import { modal } from '@src/services/modal';
 import { settings } from '@src/services/settings';
 import { KeystrokeZoneContext } from '@src/layout/components/KeystrokeZone/KeystrokeZone';
 import { editor, projects } from '@src/services/project';
@@ -16,6 +18,7 @@ import {
   type ReactElement,
   use,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -23,6 +26,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
+import { BuildingTableOverlay } from './components/BuildingTableOverlay';
 import FloatingVideoBlock from './components/FloatingVideoBlock/FloatingVideoBlock';
 import VirtualizedList, {
   VirtualizedListHandle,
@@ -43,6 +47,16 @@ import {
 import { passesTempo } from '@utils/tempo';
 import { useRenderCache } from './hooks/useRenderCache';
 import { ExportButton } from './segments/ExportButton';
+
+// The table's rows while the measuring pass after a project opens locks the editor: blurred under
+// BuildingTableOverlay. Set with the overlay's delay, so a short pass never flashes it; lifted at once
+const LockableTable = styled.div`
+  transition: filter 200ms ease;
+  &.isLocked {
+    filter: blur(${CSSVar('blurLight')});
+    transition: filter 200ms ease 300ms;
+  }
+`;
 
 const PageRoot = styled.div`
   position: relative;
@@ -159,6 +173,7 @@ export default function Editor() {
     isSearchOpen,
     searchQuery,
     projectId,
+    isTableLocked,
   ] = useAppSelectors(
     editor.selectFocusedLineIndex,
     settings.selectIsSmallScreen,
@@ -172,7 +187,8 @@ export default function Editor() {
     editor.selectTempoTimingIssues,
     editor.selectIsSearchOpen,
     editor.selectSearchQuery,
-    projects.selectId
+    projects.selectId,
+    editor.selectIsTableLocked
   );
   const { zoneRef } = use(KeystrokeZoneContext);
   const searchRows = useSearchRowProps();
@@ -214,7 +230,7 @@ export default function Editor() {
   // first one, focused as soon as its row mounts (same "steal focus on render" hook the static pages
   // use, given the editor's own target). Opening or creating a project also steals focus as part of
   // the project service's own action, so switching projects without remounting this page works too.
-  useStealFocus(editor.focus);
+  useStealFocus(() => editor.goToLine('last'));
 
   // The focused line must never be thrown out by virtualization -- otherwise scrolling it
   // off-screen (e.g. via ctrl+2/arrow navigation) would unmount it out from under its own focus.
@@ -227,6 +243,7 @@ export default function Editor() {
 
   /** Virtualization **/
   const virtualizedListRef = useRef<VirtualizedListHandle>(null);
+
   const { getCached, setCached } = useRenderCache<TSubtitleLine, number, ReactElement>(
     displayedLines,
     (line) => line.line_no
@@ -307,10 +324,53 @@ export default function Editor() {
       : getLineFingerprint(row);
 
   // Every row is rendered once up front to measure it (the list's measureOnInit), so positions far
-  // from the rendered window are exact. Passes run in the background (after a project opens, and
-  // again after a resize drops every height) while the table stays usable: an edit only touches
-  // rows on screen, which re-measure themselves. The list is keyed by the project, so another
-  // project starts without the previous one's heights.
+  // from the rendered window are exact. The pass after a project opens locks the editor -- rows out
+  // of reach behind the table's overlay with its progress, shortcuts, controls and playback off --
+  // and hands focus to the editor when it ends. Later passes (rows added since) run unseen; a
+  // resize keeps the heights. The list is keyed by the project, so another project starts without
+  // the previous one's heights.
+  const initialMeasureRef = useRef<{ projectId: string | null; isDone: boolean }>({
+    projectId,
+    isDone: false,
+  });
+  if (initialMeasureRef.current.projectId !== projectId) {
+    initialMeasureRef.current = { projectId, isDone: false };
+  }
+  const handleMeasureStart = (total: number) => {
+    if (initialMeasureRef.current.isDone) return;
+    // The video stays stopped while the editor is locked (playFocusedLine refuses until then)
+    media.pause();
+    editor.setTableMeasure({ measured: 0, total });
+  };
+  const handleMeasureProgress = (measured: number, total: number) => {
+    if (initialMeasureRef.current.isDone) return;
+    editor.setTableMeasure({ measured, total });
+  };
+  const handleMeasureComplete = () => {
+    if (initialMeasureRef.current.isDone) return;
+    initialMeasureRef.current.isDone = true;
+    editor.setTableMeasure(null);
+  };
+  // A project closed or switched mid-pass never reports its end: the lock goes with it
+  useEffect(
+    () => () => {
+      editor.setTableMeasure(null);
+    },
+    [projectId]
+  );
+  // The lock lifted: the focused line's input takes focus, wherever it is now -- opening the
+  // project asked for it while the rows couldn't take it. In an effect, not in the completion
+  // callback: the rows stay inert until this render commits, and an inert input refuses focus.
+  // Not while an overlay or a dialog is open: focus belongs to it, and the overlay hands it back
+  // to the editor itself when it closes (Overlay's FocusTrap onUnmount).
+  const wasTableLockedRef = useRef(isTableLocked);
+  useEffect(() => {
+    const wasLocked = wasTableLockedRef.current;
+    wasTableLockedRef.current = isTableLocked;
+    if (!wasLocked || isTableLocked) return;
+    if (menu.get.isOverlayOpen() || modal.get.isOpen()) return;
+    editor.goToLine('last');
+  }, [isTableLocked]);
 
   // `isPreRender`: the list renders the row only to measure it (measureOnInit), out of sight and out
   // of reach. It looks the same, but registers nowhere and acts on nothing, and isn't cached: the
@@ -382,47 +442,54 @@ export default function Editor() {
         }
       >
         <Root>
+          <BuildingTableOverlay scrollContainerRef={scrollContainerRef} />
           <FloatingVideoBlock
             scrollContainerRef={scrollContainerRef}
             virtualizedListRef={virtualizedListRef}
             focusedItemIndex={focusedItemIndex}
             focusedLineIndex={focusedLineIndex}
           />
-          <VirtualizedList
-            key={projectId ?? undefined}
-            ref={virtualizedListRef}
-            items={displayedLines}
-            scrollContainerRef={scrollContainerRef}
-            getItemFingerprint={(line) => getRowFingerprint(buildRowState(line))}
-            pinnedIndices={pinnedIndices}
-            overscanPx={overscrollAmount}
-            estimatedRowHeight={estimatedRowHeight}
-            renderEpoch={renderEpoch}
-            onRenderEpochEnded={() => editor.incrementRenderEpoch()}
-            renderItem={({ item, onMeasure, isPreRender }) =>
-              renderVirtualizedLine(item, onMeasure, isPreRender)
-            }
-            onLayoutChange={syncLineGeometry}
-            measureOnInit
-          >
-            {/* Under the rows: the merge candidates' backdrops, then the focused line's */}
-            <MergeCandidateBackdrops
-              focusedLineIndex={focusedLineIndex}
-              candidates={geometry.candidates}
-            />
-            <FocusedLineBackdrop
-              geometry={geometry.focused}
-              isTempoFailed={isFocusedTempoFailed}
-              isFrozen={isFocusedFrozen}
-            />
-            {/* Above the rows (their own z-index). The line panel's operations act on the
-                project's lines around it: not over Find & Replace's results */}
-            <MergeCandidateButtons
-              focusedLineIndex={focusedLineIndex}
-              candidates={geometry.candidates}
-            />
-            {!isSearchOpen && <FocusedLinePanel top={geometry.focused?.top ?? null} />}
-          </VirtualizedList>
+          {/* Not positioned, so the list's offsetTop is unchanged */}
+          <LockableTable inert={isTableLocked} className={classNames({ isLocked: isTableLocked })}>
+            <VirtualizedList
+              key={projectId ?? undefined}
+              ref={virtualizedListRef}
+              items={displayedLines}
+              scrollContainerRef={scrollContainerRef}
+              getItemFingerprint={(line) => getRowFingerprint(buildRowState(line))}
+              pinnedIndices={pinnedIndices}
+              overscanPx={overscrollAmount}
+              estimatedRowHeight={estimatedRowHeight}
+              renderEpoch={renderEpoch}
+              onRenderEpochEnded={() => editor.incrementRenderEpoch()}
+              renderItem={({ item, onMeasure, isPreRender }) =>
+                renderVirtualizedLine(item, onMeasure, isPreRender)
+              }
+              onLayoutChange={syncLineGeometry}
+              measureOnInit
+              onInitMeasureStart={handleMeasureStart}
+              onInitMeasureProgress={handleMeasureProgress}
+              onInitMeasureComplete={handleMeasureComplete}
+            >
+              {/* Under the rows: the merge candidates' backdrops, then the focused line's */}
+              <MergeCandidateBackdrops
+                focusedLineIndex={focusedLineIndex}
+                candidates={geometry.candidates}
+              />
+              <FocusedLineBackdrop
+                geometry={geometry.focused}
+                isTempoFailed={isFocusedTempoFailed}
+                isFrozen={isFocusedFrozen}
+              />
+              {/* Above the rows (their own z-index). The line panel's operations act on the
+                  project's lines around it: not over Find & Replace's results */}
+              <MergeCandidateButtons
+                focusedLineIndex={focusedLineIndex}
+                candidates={geometry.candidates}
+              />
+              {!isSearchOpen && <FocusedLinePanel top={geometry.focused?.top ?? null} />}
+            </VirtualizedList>
+          </LockableTable>
           {isSearchOpen && displayedLines.length === 0 && (
             <EmptyMessage>{tEditor('findReplace.noResults')}</EmptyMessage>
           )}

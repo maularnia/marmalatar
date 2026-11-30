@@ -21,7 +21,8 @@
     "completeAllTranslated": "Mark all\ntranslated lines\nas complete",
     "autoFixTempo": "Auto fix tempo",
     "autoMarkLinesCompleted": "Mark rows with translation\nas completed automatically",
-    "findReplace": "Find and replace"
+    "findReplace": "Find and replace",
+    "goToLine": "Go to line"
   },
   "workTableLine": {
     "markLineComplete": "Toggle line complete",

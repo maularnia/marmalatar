@@ -12,6 +12,7 @@ import { TEMPO_STANDARD_CUSTOM } from '@bridge/definitions/projectEntry';
 import Tooltip, { TooltipSimple } from '@ui-toolkit/Tooltip';
 import { type ChangeEvent, type PropsWithChildren, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { keepDigitsOnly } from '@utils/input';
 import { useTranslation } from 'react-i18next';
 
 type TTempoField =
@@ -38,17 +39,6 @@ function LimitTooltip({ label, children }: PropsWithChildren<{ label: string }>)
       </div>
     </Tooltip>
   );
-}
-
-// Strips every non-digit from the input in place. The caret stays where it was in the text the user
-// sees: setting the value would otherwise throw it to the end
-function keepDigitsOnly(input: HTMLInputElement) {
-  const { value, selectionStart } = input;
-  const digits = value.replace(/\D/g, '');
-  if (digits === value) return;
-  const caret = value.slice(0, selectionStart ?? value.length).replace(/\D/g, '').length;
-  input.value = digits;
-  input.setSelectionRange(caret, caret);
 }
 
 const LIMIT_FIELDS: readonly TTempoField[] = [

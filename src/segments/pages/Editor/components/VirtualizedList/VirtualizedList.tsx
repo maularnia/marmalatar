@@ -75,6 +75,12 @@ type VirtualizedListProps<T extends VirtualizedItem> = {
   children?: ReactNode;
 };
 
+// A measuring batch's time budget: batches grow while they cost well under it (one frame is ~16 ms,
+// and the page keeps animating between batches), and shrink when one goes over
+const MEASURE_BUDGET_MS = 10;
+const MIN_MEASURE_BATCH = 3;
+const MAX_MEASURE_BATCH = 200;
+
 const Container = styled.div`
   position: relative;
   width: 100%;
@@ -146,23 +152,31 @@ export default function VirtualizedList<T extends VirtualizedItem>({
   // project), whose keys would otherwise reuse these.
 
   // ── Measuring pass (measureOnInit) ──
-  // The item being measured, by key: rendered alone in MeasureSlot, replaced by the next one as
-  // soon as it reports its height
-  const [measuringKey, setMeasuringKey] = useState<string | number | null>(null);
-  // Mirrors measuringKey, so the key is only set when it actually changes: every report calls
+  // The items being measured, by key: rendered together in MeasureSlot, replaced by the next batch
+  // once every one of them has reported its height
+  const [measuringKeys, setMeasuringKeys] = useState<Array<string | number>>([]);
+  // Mirrors measuringKeys, so a batch is only set when it actually changes: every report calls
   // advanceMeasure, and setting even the same state from an effect can render again
-  const measuringKeyRef = useRef<string | number | null>(null);
-  // The next step, on the next frame. Each measured row reports from its mount effect, which moves
-  // on to the next one: set right there, every step is an update scheduled while effects flush,
+  const measuringKeysRef = useRef<Array<string | number>>([]);
+  // The next batch, on the next frame. Each measured row reports from its mount effect, which moves
+  // on to the next batch: set right there, every step is an update scheduled while effects flush,
   // and React counts those in a row (whatever their priority) until it reports a maximum update
   // depth. From a frame callback nothing is scheduled during the flush, so each step stands
-  // alone. One row per frame -- about 16 s per 1000 rows -- is fine for a background pass.
+  // alone -- and a frame between batches keeps the page (the editor's loader) animating.
   const measureFrameRef = useRef(0);
-  const changeMeasuringKey = (key: string | number | null) => {
-    if (measuringKeyRef.current === key) return;
-    measuringKeyRef.current = key;
+  // How many items a batch renders, adapted to what fits MEASURE_BUDGET_MS (see advanceMeasure),
+  // and when the current one was set: its cost runs from there to its last report, render, commit
+  // and the one layout its rows' height reads share
+  const batchSizeRef = useRef(MIN_MEASURE_BATCH);
+  const batchStartedAtRef = useRef(0);
+  const changeMeasuringKeys = (keys: Array<string | number>) => {
+    if (measuringKeysRef.current.join('|') === keys.join('|')) return;
+    measuringKeysRef.current = keys;
     cancelAnimationFrame(measureFrameRef.current);
-    measureFrameRef.current = requestAnimationFrame(() => setMeasuringKey(key));
+    measureFrameRef.current = requestAnimationFrame(() => {
+      batchStartedAtRef.current = performance.now();
+      setMeasuringKeys(keys);
+    });
   };
   useEffect(() => () => cancelAnimationFrame(measureFrameRef.current), []);
   const isMeasuringRef = useRef(false);
@@ -180,21 +194,52 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     onInitMeasureComplete,
   };
 
-  // Picks the next item without a height, starting or ending the pass as needed
+  // Heights the pass has measured, held back until it's over: applied one by one, each would move
+  // every row below it, and the table would shift for the whole pass. Rows on screen measuring
+  // themselves still apply theirs at once (itemHeightsRef)
+  const pendingHeightsRef = useRef<Map<string | number, number>>(new Map());
+
+  // Picks the next batch of items without a height once the current one has all reported, starting
+  // or ending the pass as needed
   const advanceMeasure = useCallback(() => {
     if (!measureOnInit) return;
+    const hasHeight = (key: string | number) =>
+      itemHeightsRef.current.has(key) || pendingHeightsRef.current.has(key);
+    const batch = measuringKeysRef.current;
+    if (batch.length > 0) {
+      // Still waiting for some of the batch: the rest report in the same commit. An item no longer
+      // listed (removed meanwhile) never will, so it doesn't hold the batch up
+      const listed = new Set<string | number>(itemsRef.current.map(getItemKey));
+      if (!batch.every((key) => hasHeight(key) || !listed.has(key))) return;
+      // The batch is done: the next one grows while batches stay well under the budget, and
+      // shrinks as soon as one goes over it
+      const cost = performance.now() - batchStartedAtRef.current;
+      if (cost < MEASURE_BUDGET_MS * 0.6) {
+        batchSizeRef.current = Math.min(batchSizeRef.current * 2, MAX_MEASURE_BATCH);
+      } else if (cost > MEASURE_BUDGET_MS) {
+        batchSizeRef.current = Math.max(Math.floor(batchSizeRef.current / 2), MIN_MEASURE_BATCH);
+      }
+    }
     const currentItems = itemsRef.current;
     const callbacks = measureCallbacksRef.current;
     let measured = 0;
-    let next: T | undefined;
+    const next: Array<string | number> = [];
     for (const item of currentItems) {
-      if (itemHeightsRef.current.has(getItemKey(item))) measured += 1;
-      else next ??= item;
+      const key = getItemKey(item);
+      if (hasHeight(key)) measured += 1;
+      else if (next.length < batchSizeRef.current) next.push(key);
     }
-    if (!next) {
+    if (next.length === 0) {
+      changeMeasuringKeys([]);
       if (isMeasuringRef.current) {
         isMeasuringRef.current = false;
-        changeMeasuringKey(null);
+        // The pass is over: its heights apply all at once. A row that measured itself on screen
+        // meanwhile keeps its own, the more recent
+        pendingHeightsRef.current.forEach((height, key) => {
+          if (!itemHeightsRef.current.has(key)) itemHeightsRef.current.set(key, height);
+        });
+        pendingHeightsRef.current.clear();
+        recalculateRef.current();
         callbacks.onInitMeasureComplete?.();
       }
       return;
@@ -203,6 +248,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     if (!isMeasuringRef.current) {
       isMeasuringRef.current = true;
       measureProgressRef.current = -1;
+      batchSizeRef.current = MIN_MEASURE_BATCH;
       callbacks.onInitMeasureStart?.(total);
     }
     const percent = Math.floor((measured / total) * 100);
@@ -210,7 +256,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
       measureProgressRef.current = percent;
       callbacks.onInitMeasureProgress?.(measured, total);
     }
-    changeMeasuringKey(getItemKey(next));
+    changeMeasuringKeys(next);
   }, [measureOnInit, getItemKey]);
   const advanceMeasureRef = useRef(advanceMeasure);
   advanceMeasureRef.current = advanceMeasure;
@@ -364,34 +410,54 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     };
   }, [scrollContainerRef]);
 
-  // Row height is fundamentally width-dependent (text reflows), so any resize of the scroll
-  // container invalidates every cached measurement -- not just on window resize, but on any cause
-  // (sidebar toggle, column collapse, etc.). The resize is always a deliberate user action, so
-  // bumping `resizeEpoch` to remount the currently-visible rows is fine here; the remount re-runs
-  // each row's own measurement effect, which reports back through the existing `onMeasure` path.
+  // A resize keeps every height: a row's height changes only where its text wraps (the text inputs,
+  // the character selector), and most rows keep theirs. The rendered rows remount (a new render
+  // epoch) and re-measure themselves through onMeasure; the others re-measure as they mount, when
+  // scrolled to -- rows above the viewport anchoring the scroll as they do (onMeasureByKey).
+  // Positions far from the viewport may be off until those rows are seen.
   useResizeWatch(scrollContainerRef, 100, () => {
-    itemHeightsRef.current.clear();
     onRenderEpochEnded?.();
     visibleKeyRef.current = '';
     recalculateRef.current();
-    // Every height is gone: measure them all again
-    advanceMeasureRef.current();
   });
 
-  const onMeasureByKeyRef = useRef<(key: string | number, height: number) => void>(() => {});
   const onMeasureByKey = (key: string | number, height: number) => {
     // A row is never 0 tall: a 0 comes from one not laid out (an ancestor hidden), and must neither
     // replace a real height nor count as measured
     if (height <= 0) return;
     const currentHeight = itemHeightsRef.current.get(key);
     if (!currentHeight || currentHeight !== height) {
+      const previousHeight = currentHeight ?? rowHeightEstimateRef.current;
       itemHeightsRef.current.set(key, height);
       recalculateVisiblePortion();
+      // A row entirely above the viewport changing height (one remeasured as it scrolls in from
+      // above, after a resize) would push everything on screen: the scroll follows it instead
+      const scrollContainer = scrollContainerRef.current;
+      const portion = visiblePortionRef.current.find((visible) => visible.key === key);
+      if (
+        scrollContainer &&
+        portion &&
+        getListOffsetTop() + portion.top + previousHeight <= scrollContainer.scrollTop
+      ) {
+        scrollContainer.scrollTop += height - previousHeight;
+      }
     }
+    // Shown now that it can be placed exactly. Straight on the node: a recorded height doesn't
+    // always render the list again (positions may stay put), and the next render agrees anyway
+    const slot = slotNodesRef.current.get(key);
+    if (slot) slot.style.opacity = '';
     // Any item reporting (the measured one, or a visible row measuring itself) moves the pass on
     if (isMeasuringRef.current) advanceMeasure();
   };
-  onMeasureByKeyRef.current = onMeasureByKey;
+
+  // The pass's own measurement, of the item rendered out of sight: kept aside until the pass is
+  // over (pendingHeightsRef), then the pass moves on
+  const onPreRenderMeasureRef = useRef<(key: string | number, height: number) => void>(() => {});
+  onPreRenderMeasureRef.current = (key, height) => {
+    if (height <= 0) return;
+    if (!itemHeightsRef.current.has(key)) pendingHeightsRef.current.set(key, height);
+    if (isMeasuringRef.current) advanceMeasure();
+  };
 
   // Always look up items from the current `items` prop, not from visiblePortion.
   // visiblePortion is updated via an effect (one render behind) so its item references
@@ -407,7 +473,12 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     return (
       <Slot
         key={`virtualized-slot-${key}-${renderEpoch}`}
-        style={{ top }}
+        // Invisible until measured: placed from the estimate, it would overlap or leave a gap
+        // (onMeasureByKey shows it once its height is in)
+        style={{
+          top,
+          opacity: measureOnInit && !itemHeightsRef.current.has(key) ? 0 : undefined,
+        }}
         ref={(node) => {
           if (node) {
             slotNodesRef.current.set(key, node);
@@ -424,28 +495,33 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     );
   });
 
-  const measuringItem = measuringKey !== null ? itemsByKey.get(Number(measuringKey)) : undefined;
   // One function per measured item: the row's measuring effect depends on it, and a new one on
   // every render (the row isn't cached) re-ran that effect -- reporting, advancing, rendering again
-  const onMeasureMeasuringItem = useMemo(
+  const measureCallbacks = useMemo(
     () =>
-      measuringKey === null
-        ? undefined
-        : (height: number) => onMeasureByKeyRef.current(measuringKey, height),
-    [measuringKey]
+      new Map(
+        measuringKeys.map((key) => [
+          key,
+          (height: number) => onPreRenderMeasureRef.current(key, height),
+        ])
+      ),
+    [measuringKeys]
   );
 
   return (
     <Container ref={containerRef}>
       {children}
       {renderedVisibleItems}
-      {/* Keyed by the item: the previous one unmounts as the next mounts */}
-      {measuringItem && onMeasureMeasuringItem && (
-        <MeasureSlot key={`measure-slot-${measuringKey}`} inert aria-hidden>
-          {renderItem({
-            item: measuringItem,
-            onMeasure: onMeasureMeasuringItem,
-            isPreRender: true,
+      {/* The batch, stacked. Keyed by the item: the previous batch unmounts as the next mounts */}
+      {measuringKeys.length > 0 && (
+        <MeasureSlot inert aria-hidden>
+          {measuringKeys.map((key) => {
+            const item = itemsByKey.get(Number(key));
+            const onMeasure = measureCallbacks.get(key);
+            if (!item || !onMeasure) return null;
+            return (
+              <div key={`measure-${key}`}>{renderItem({ item, onMeasure, isPreRender: true })}</div>
+            );
           })}
         </MeasureSlot>
       )}

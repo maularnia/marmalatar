@@ -11,6 +11,8 @@ import { selectProjectTempo } from '../slice';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+type TTableMeasure = { measured: number; total: number };
+
 type EditorSliceState = {
   // Editor UI memory (not persisted)
   focusedLineIndex: number | null;
@@ -27,6 +29,9 @@ type EditorSliceState = {
   frozenLineNumbers: number[];
   // Device preferences, persisted per project (see project/autosave.ts)
   isVideoCollapsed: boolean;
+  // The table's measuring pass after a project opens, while it runs (null otherwise): its progress.
+  // It locks the editor behind the table's overlay meanwhile (see the Editor page)
+  tableMeasure: TTableMeasure | null;
   mode: TEditorMode;
   // Find & Replace: the search shown in place of the table's lines (not persisted)
   search: TSearchState;
@@ -174,6 +179,7 @@ const initialState: EditorSliceState = {
   characterPool: [],
   frozenLineNumbers: [],
   isVideoCollapsed: false,
+  tableMeasure: null,
   mode: 'translate',
   search: searchInitialState,
 };
@@ -422,6 +428,7 @@ const editorSlice = createSlice({
       state.totalLinesToTranslate = initialState.totalLinesToTranslate;
       state.characterPool = initialState.characterPool;
       state.isVideoCollapsed = initialState.isVideoCollapsed;
+      state.tableMeasure = initialState.tableMeasure;
       state.mode = initialState.mode;
     },
     lineInserted(
@@ -663,6 +670,9 @@ const editorSlice = createSlice({
     setVideoCollapsed(state, action: PayloadAction<boolean>) {
       state.isVideoCollapsed = action.payload;
     },
+    setTableMeasure(state, action: PayloadAction<TTableMeasure | null>) {
+      state.tableMeasure = action.payload;
+    },
     setEditorMode(state, action: PayloadAction<TEditorMode>) {
       state.mode = action.payload;
     },
@@ -704,6 +714,8 @@ const editorSlice = createSlice({
     selectCharacterPool: (state) => state.characterPool,
     // Video UI
     selectIsVideoCollapsed: (state) => state.isVideoCollapsed,
+    selectTableMeasure: (state) => state.tableMeasure,
+    selectIsTableLocked: (state) => state.tableMeasure !== null,
     selectEditorMode: (state) => state.mode,
     selectIsEditMode: (state) => state.mode === 'edit',
     selectFrozenLineNumbers: (state) => state.frozenLineNumbers,
@@ -757,6 +769,7 @@ export const {
   setCharacterPool,
   // Device preferences
   setVideoCollapsed,
+  setTableMeasure,
   setEditorMode,
   // Frozen lines
   setFrozenLineNumbers,
@@ -774,6 +787,8 @@ export const {
   selectCanRedo,
   selectCharacterPool,
   selectIsVideoCollapsed,
+  selectTableMeasure,
+  selectIsTableLocked,
   selectEditorMode,
   selectIsEditMode,
   selectFrozenLineNumbers,

@@ -179,5 +179,9 @@
   },
   "healthBeaconFailed": {
     "title": "Nie atrymałasia pravieryć stan videa"
+  },
+  "goToLine": {
+    "required": "Nielha pakinuć pustym",
+    "range": "Uviadzicie radok ad 1 da {{count}}"
   }
 }

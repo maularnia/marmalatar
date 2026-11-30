@@ -68,7 +68,7 @@ export function EditorControls() {
   );
   const [
     currentBulkJob,
-    isBusy,
+    isAiBusy,
     isEditMode,
     canUndo,
     canRedo,
@@ -77,6 +77,7 @@ export function EditorControls() {
     autoMarkLinesCompleted,
     isSearchOpen,
     isReplaceMode,
+    isTableLocked,
   ] = useAppSelectors(
     ai.selectCurrentBulkJob,
     ai.selectIsBusy,
@@ -87,8 +88,11 @@ export function EditorControls() {
     projects.selectTempo,
     settings.selectAutoMarkLinesCompleted,
     editor.selectIsSearchOpen,
-    editor.selectIsReplaceMode
+    editor.selectIsReplaceMode,
+    editor.selectIsTableLocked
   );
+  // The table's measuring pass after a project opens locks editing like a running translation does
+  const isBusy = isAiBusy || isTableLocked;
   // Controls that can't be used in the current mode or without an AI integration aren't rendered
   // at all, rather than shown disabled. A running bulk translation keeps its progress and stop
   // button regardless.
@@ -161,6 +165,22 @@ export function EditorControls() {
             table it covers */}
         {!isSearchOpen && (
           <>
+            <PanelSection>
+              <Tooltip
+                side="right"
+                label={
+                  <TooltipComplex title={t('editorControls.goToLine')}>
+                    <TooltipKeystrokeHint keys={['Ctrl', 'G']} />
+                  </TooltipComplex>
+                }
+              >
+                <PanelButton
+                  disabled={isBusy || lineCount === 0}
+                  icon={TIcon.TARGET}
+                  onClick={() => void editor.openGoToLine()}
+                />
+              </Tooltip>
+            </PanelSection>
             {showAiControls && (
               <PanelSection>
                 {/* A running bulk translation takes the place of both translate buttons: its

@@ -50,8 +50,8 @@ export function makeEditorRowController(
       // every (re)mount of that specific row, including a full remount on project switch.
       if (lineIndex === 0 && column === 'output' && el) zoneRef.current = el;
     },
-    onInputFocus: (column) => editor.focusLine(lineIndex, column),
-    onInputBlur: () => editor.focusLine(null),
+    onInputFocus: (column) => editor.goToLine(lineIndex, { column }),
+    onInputBlur: () => editor.goToLine(null),
     navigateFromEdge: (direction) =>
       editor.navigateLine(direction, lineIndex, { keepCaretX: true }),
     onSelectionChange: (column, input) => {

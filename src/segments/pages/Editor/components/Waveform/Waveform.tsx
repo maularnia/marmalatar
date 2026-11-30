@@ -158,13 +158,16 @@ export default function Waveform({
   onLineTimingChange,
 }: WaveformProps) {
   const { t } = useTranslation('tooltips');
-  const [size, theme, characterPool, timeAdjustmentStep, isBusy] = useAppSelectors(
+  const [size, theme, characterPool, timeAdjustmentStep, isAiBusy, isTableLocked] = useAppSelectors(
     settings.selectScreenSize,
     settings.selectCurrentThemeData,
     editor.selectCharacterPool,
     settings.selectTimeAdjustmentStep,
-    ai.selectIsBusy
+    ai.selectIsBusy,
+    editor.selectIsTableLocked
   );
+  // The table's measuring pass after a project opens locks editing like a running translation does
+  const isBusy = isAiBusy || isTableLocked;
   // All lines move by the step only while there's room: none may start before 0 or, once the
   // video's length is known, end after it
   const hasLines = translationLines.length > 0;
@@ -424,8 +427,7 @@ export default function Waveform({
     const handlePointerUp = () => {
       if (dragStateRef.current && !dragStateRef.current.hasMoved) {
         const lineIndex = dragStateRef.current.lineIndex;
-        media.seekToLine(lineIndex);
-        requestAnimationFrame(() => editor.focusLine(lineIndex));
+        requestAnimationFrame(() => editor.goToLine(lineIndex, { seek: true }));
       }
       dragStateRef.current = null;
       setDragLineIndex(null);

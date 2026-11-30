@@ -98,6 +98,7 @@ import iconTimeFix from '@src/assets/icons/icon-time-fix.svg?react';
 import iconWidth from '@src/assets/icons/icon-width.svg?react';
 import iconLineSize from '@src/assets/icons/icon-line-size.svg?react';
 import iconInterval from '@src/assets/icons/icon-interval.svg?react';
+import iconTarget from '@src/assets/icons/icon-target.svg?react';
 import iconPlay from '@src/assets/icons/icon-play.svg?react';
 import iconPlaybackStop from '@src/assets/icons/icon-playback-stop.svg?react';
 import iconMoveX from '@src/assets/icons/icon-move-x.svg?react';
@@ -230,6 +231,7 @@ const ICON_COMPONENTS: {
   [TIcon.WIDTH]: iconWidth,
   [TIcon.LINE_SIZE]: iconLineSize,
   [TIcon.INTERVAL]: iconInterval,
+  [TIcon.TARGET]: iconTarget,
   [TIcon.PLAY]: iconPlay,
   [TIcon.PLAYBACK_STOP]: iconPlaybackStop,
   [TIcon.MOVE_X]: iconMoveX,
