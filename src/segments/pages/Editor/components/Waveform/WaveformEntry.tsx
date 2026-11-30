@@ -202,6 +202,8 @@ export default function WaveformEntry({
   return (
     <Tooltip
       delay={400}
+      // Below the block; its start and end handles' open beside their edges
+      side="bottom"
       label={
         isFocused ? (
           <TooltipComplex title={t('waveform.adjustTime')}>
@@ -240,6 +242,8 @@ export default function WaveformEntry({
       >
         <Tooltip
           delay={400}
+          // Outside the block, beside the edge it names
+          side="left"
           label={
             <TooltipComplex title={t('waveform.startTime')}>
               {isFocused ? startTimeKeystrokeHint : null}
@@ -278,6 +282,7 @@ export default function WaveformEntry({
         )}
         <Tooltip
           delay={400}
+          side="right"
           label={
             <TooltipComplex title={t('waveform.endTime')}>
               {isFocused ? endTimeKeystrokeHint : null}
