@@ -920,8 +920,8 @@ function getSelectedQuery(): string | null {
 }
 
 /** Opens Find & Replace searching for the selected text if there is any (every line is listed
- * otherwise), with focus in the query input -- or, for `replace: true` (ctrl+r), in the
- * replacement input. While already open it does the same, keeping the query and results unless a
+ * otherwise), with focus in the query input -- or, for `replace: true` (ctrl+r) with text selected,
+ * in the replacement input. While already open it does the same, keeping the query and results unless a
  * selection replaces them. */
 export function openSearch({ replace }: { replace: boolean }): void {
   // Read before anything moves focus, which would drop the selection
@@ -930,7 +930,9 @@ export function openSearch({ replace }: { replace: boolean }): void {
   Service.dispatch(searchOpened({ lineNos: wasOpen ? [] : findResultLineNos('') }));
   if (selectedQuery !== null) setSearchQuery(selectedQuery);
   if (!wasOpen) media.pause();
-  focusSearchHeaderInput(replace ? 'replacement' : 'query');
+  // Ctrl+R goes to the replacement only with selected text to replace; without any, there's
+  // nothing to find yet, so it's the query field, as Ctrl+F
+  focusSearchHeaderInput(replace && selectedQuery ? 'replacement' : 'query');
 }
 
 /** Closes Find & Replace and resets it, the table listing every line again. `restoreFocus` puts
@@ -940,12 +942,50 @@ export function openSearch({ replace }: { replace: boolean }): void {
 export function closeSearch({ restoreFocus = false }: { restoreFocus?: boolean } = {}): void {
   if (!Service.select(selectIsSearchOpen)) return;
   pendingHeaderFocus = null;
+  // Where the focused line sits on screen among the results, so it can stay right there once the
+  // table lists every line again
+  const anchor = restoreFocus ? getFocusedLineScreenTop() : null;
   Service.dispatch(searchClosed());
   if (!restoreFocus) return;
   // The table lists every line again from the next render: the line's row may only mount then
   requestAnimationFrame(() => {
-    goToLine('last', { seek: true });
+    // The table has just been put back where it was before the search: the line is scrolled to the
+    // place it had among the results. Without that place (it wasn't listed), it's revealed instead
+    // -- even when its input kept focus (Enter in a listed row)
+    const isKeptInPlace = anchor !== null && keepLineAtScreenTop(anchor);
+    goToLine('last', { seek: true, reveal: !isKeptInPlace });
   });
+}
+
+// The focused line's input and its top on screen, or null when it isn't rendered
+function getFocusedLineScreenTop(): {
+  lineIndex: number;
+  column: TInputColumn;
+  top: number;
+} | null {
+  const lineIndex = Service.select(selectFocusedLineIndex);
+  if (lineIndex === null) return null;
+  const column = Service.select(selectFocusedColumn) ?? modeColumn();
+  const el = getLineInput(lineIndex, column);
+  if (!el) return null;
+  return { lineIndex, column, top: el.getBoundingClientRect().top };
+}
+
+// Scrolls the table so a line's input is back at `top` on screen; false when it isn't rendered
+function keepLineAtScreenTop({
+  lineIndex,
+  column,
+  top,
+}: {
+  lineIndex: number;
+  column: TInputColumn;
+  top: number;
+}): boolean {
+  const el = getLineInput(lineIndex, column);
+  const container = el && getScrollParent(el);
+  if (!el || !container) return false;
+  container.scrollBy({ top: el.getBoundingClientRect().top - top, behavior: 'instant' });
+  return true;
 }
 
 /** Runs the search: the only place the result list is rebuilt, so edits made to the listed rows

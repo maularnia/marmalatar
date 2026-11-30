@@ -6,7 +6,7 @@ import Button from '@ui-toolkit/Button/Button';
 import { TIcon } from '@ui-toolkit/Icon/icons';
 import TextInput from '@ui-toolkit/TextInput';
 import Tooltip, { TooltipSimple } from '@ui-toolkit/Tooltip';
-import { type RefObject, useEffect } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 
@@ -36,6 +36,15 @@ type TSearchHeaderProps = {
 };
 
 /** Mounted only while Find & Replace is open: its fields, and the listeners that close it. */
+// Enter or Down in either field goes to the results, starting at the first one (nothing without
+// any)
+function goToResultsOnKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+  if (event.key !== 'Enter' && event.key !== 'ArrowDown') return;
+  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  editor.focusFirstSearchResult();
+}
+
 export function SearchHeader({ areaRef }: TSearchHeaderProps) {
   const { t } = useTranslation('editor');
   const [query, replacement, canReplaceAll] = useAppSelectors(
@@ -93,12 +102,7 @@ export function SearchHeader({ areaRef }: TSearchHeaderProps) {
           placeholder={t('findReplace.searchLabel')}
           value={query}
           onChange={(event) => editor.setSearchQuery(event.currentTarget.value)}
-          // Enter goes to the results, starting at the first one
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey) return;
-            event.preventDefault();
-            editor.focusFirstSearchResult();
-          }}
+          onKeyDown={goToResultsOnKeyDown}
         />
       </QueryField>
       <QueryField>
@@ -108,6 +112,7 @@ export function SearchHeader({ areaRef }: TSearchHeaderProps) {
           placeholder={t('findReplace.replaceLabel')}
           value={replacement}
           onChange={(event) => editor.setSearchReplacement(event.currentTarget.value)}
+          onKeyDown={goToResultsOnKeyDown}
         />
       </QueryField>
       <Tooltip label={<TooltipSimple>{t('findReplace.replaceAll')}</TooltipSimple>}>
