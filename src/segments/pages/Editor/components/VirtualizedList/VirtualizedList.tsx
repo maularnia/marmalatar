@@ -41,7 +41,9 @@ type VirtualizedListProps<T extends VirtualizedItem> = {
   items: T[];
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   getItemFingerprint?: (item: T) => string | number;
-  overscanPx?: number;
+  /** How far beyond the viewport, above and below, items stay rendered, as a share of the
+   * viewport's height (0.3: 30% each side) */
+  overscan?: number;
   estimatedRowHeight?: number;
   /** Indices that must stay mounted regardless of scroll position -- e.g. the currently-focused
    * line, so it never gets thrown out (and loses focus) when scrolled off-screen. */
@@ -111,7 +113,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
   items,
   scrollContainerRef,
   getItemFingerprint,
-  overscanPx = 300,
+  overscan = 0.3,
   estimatedRowHeight = 50,
   pinnedIndices,
   renderEpoch = 0,
@@ -275,8 +277,11 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     const scrollTop = scrollContainer.scrollTop;
     const listOffsetTop = getListOffsetTop();
 
-    const topLimit = Math.max(scrollTop - listOffsetTop - overscanPx, 0);
-    const bottomLimit = topLimit + viewportHeight + overscanPx;
+    // The viewport's span within the list, widened by the overscan on both sides
+    const overscanPx = viewportHeight * overscan;
+    const viewportTop = scrollTop - listOffsetTop;
+    const topLimit = Math.max(viewportTop - overscanPx, 0);
+    const bottomLimit = viewportTop + viewportHeight + overscanPx;
 
     let acc = 0;
     const nextVisible: Array<VisiblePortion<T>> = [];
@@ -307,7 +312,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     setVisiblePortion(nextVisible);
     onLayoutChangeRef.current?.();
     return true;
-  }, [getItemKey, items, overscanPx, pinnedIndexSet, scrollContainerRef]);
+  }, [getItemKey, items, overscan, pinnedIndexSet, scrollContainerRef]);
 
   recalculateRef.current = recalculateVisiblePortion;
 
@@ -359,7 +364,7 @@ export default function VirtualizedList<T extends VirtualizedItem>({
     };
     measure();
     return () => clearTimeout(to);
-  }, [items, overscanPx, scrollContainerRef, pinnedIndexSet, recalculateVisiblePortion]);
+  }, [items, overscan, scrollContainerRef, pinnedIndexSet, recalculateVisiblePortion]);
 
   useEffect(() => {
     const scrollContainer = scrollContainerRef.current;
@@ -373,40 +378,6 @@ export default function VirtualizedList<T extends VirtualizedItem>({
 
     return () => {
       scrollContainer.removeEventListener('scroll', handleScroll);
-    };
-  }, [scrollContainerRef]);
-
-  // Whatever currently has focus inside the list should never drift out of view -- typing,
-  // navigating, or any other keystroke while focus is on a pinned-but-scrolled-away row snaps the
-  // viewport back to it, the same way `handleChangeFocusedColumn` already does when focus first
-  // lands there.
-  // Lands it a third of the way down the container (rather than flush against an edge, which is
-  // all `scrollIntoView`'s `block` options offer) so there's more context visible below the cursor
-  // -- only actually scrolls when the element isn't already fully in view.
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const handleKeyDown = () => {
-      const active = document.activeElement;
-      const scrollContainer = scrollContainerRef.current;
-      if (!(active instanceof HTMLElement) || !scrollContainer || !container.contains(active))
-        return;
-
-      const containerRect = scrollContainer.getBoundingClientRect();
-      const activeRect = active.getBoundingClientRect();
-      const isOutOfView =
-        activeRect.top < containerRect.top || activeRect.bottom > containerRect.bottom;
-      if (!isOutOfView) return;
-
-      const targetTop = containerRect.top + containerRect.height / 3;
-      scrollContainer.scrollBy({ top: activeRect.top - targetTop, behavior: 'auto' });
-    };
-
-    container.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      container.removeEventListener('keydown', handleKeyDown);
     };
   }, [scrollContainerRef]);
 

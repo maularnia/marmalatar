@@ -60,6 +60,12 @@ const ControlBar = styled.div`
     }
   }
 
+  /* Gone entirely once playback starts, so nothing covers the picture: pointing at the player
+     brings it back as usual, and it stays barely there from then on */
+  &.isHiddenWhilePlaying {
+    opacity: 0;
+  }
+
   /* Without a video there's nothing to fade over: the bar stays fully visible until one is picked */
   &.noVideo {
     opacity: 1;
@@ -287,6 +293,14 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
   // Follows the video element's own play/pause events (see the effect below), starting from its
   // state when the player mounts
   const [isPlaying, setIsPlaying] = useState(() => !(media.getVideoElement()?.paused ?? true));
+  // The control bar vanishes when playback starts, until the player is pointed at or another video
+  // is picked: then it's back to barely there
+  const [isBarHiddenWhilePlaying, setIsBarHiddenWhilePlaying] = useState(false);
+  const [barVideoFilePath, setBarVideoFilePath] = useState(videoFilePath);
+  if (barVideoFilePath !== videoFilePath) {
+    setBarVideoFilePath(videoFilePath);
+    setIsBarHiddenWhilePlaying(false);
+  }
 
   const activeLine = activeLineIndex != null ? lines[activeLineIndex] : null;
   // The text being worked on: the source while editing it, otherwise the translation, falling
@@ -323,6 +337,7 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     };
     const handlePlay = () => {
       setIsPlaying(true);
+      setIsBarHiddenWhilePlaying(true);
       startUpdates();
       onPlaybackResume?.();
     };
@@ -391,7 +406,11 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
   const isCenterSelectShown = !videoFilePath && !effectiveCollapsed;
   const controlBar = (
     <ControlBar
-      className={classNames({ isCollapsed: effectiveCollapsed, noVideo: !videoFilePath })}
+      className={classNames({
+        isCollapsed: effectiveCollapsed,
+        noVideo: !videoFilePath,
+        isHiddenWhilePlaying: isBarHiddenWhilePlaying,
+      })}
       style={{ color: CSSColor(panelColor, TShade.DEFAULT, 100) }}
     >
       <ControlBarPanel className={classNames({ isCollapsed: effectiveCollapsed })}>
@@ -447,6 +466,7 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     <VideoStage
       className={classNames({ isCollapsed: effectiveCollapsed, isLargeScreen })}
       tabIndex={1}
+      onPointerEnter={() => setIsBarHiddenWhilePlaying(false)}
     >
       {!isControlBarInShell && controlBar}
       <VideoPlayerShell

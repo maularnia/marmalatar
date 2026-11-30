@@ -427,7 +427,8 @@ export default function Waveform({
     const handlePointerUp = () => {
       if (dragStateRef.current && !dragStateRef.current.hasMoved) {
         const lineIndex = dragStateRef.current.lineIndex;
-        requestAnimationFrame(() => editor.goToLine(lineIndex, { seek: true }));
+        // Brought into view even when it's the line already focused (scrolled away since)
+        requestAnimationFrame(() => editor.goToLine(lineIndex, { seek: true, reveal: true }));
       }
       dragStateRef.current = null;
       setDragLineIndex(null);

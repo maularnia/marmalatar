@@ -201,6 +201,9 @@ type TGoToLineOptions = {
   /** Also seeks the video to the line, for jumps the row's own onFocus seek won't follow: the input
    * may already have focus, or (off screen) only get it once its row mounts */
   seek?: boolean;
+  /** Scrolls the line into view even when its input already has focus (which otherwise is left
+   * where it is: an input syncing the store from its own onFocus mustn't move) */
+  reveal?: boolean;
 };
 
 /** Goes to a line: makes it (and a column) the focused one, moving DOM focus to its input unless the
@@ -231,7 +234,13 @@ export function goToLine(
     if (lines().length === 0) return false;
     return goToLine(0, options);
   }
-  const { column = modeColumn(), selectAll = false, caretEntry, seek = false } = options;
+  const {
+    column = modeColumn(),
+    selectAll = false,
+    caretEntry,
+    seek = false,
+    reveal = false,
+  } = options;
   if (!lines()[target]) return false;
   const el = getLineInput(target, column);
   if (seek) media.seekToLine(target);
@@ -250,6 +259,8 @@ export function goToLine(
   // would undo where the user just clicked. An explicit selectAll still applies.
   if (selectAll || !el.contains(document.activeElement)) {
     focusInput(el, column, selectAll, caretEntry);
+  } else if (reveal) {
+    centerInView(el);
   }
   setFocusedLine(target);
   Service.dispatch(setFocusedColumn(column));
@@ -274,8 +285,15 @@ export async function openGoToLine(): Promise<void> {
   goToLine(foundIndex >= 0 ? foundIndex : lineNo - 1, { seek: true });
 }
 
+// The one way the table scrolls to a line: centred in the part of the table that's in sight. The
+// scroll container's scroll-padding-top keeps out the floating video block above the rows
+// (FloatingVideoBlock sets it to the block's height), so the centre is the rows' own.
+function centerInView(el: HTMLElement): void {
+  el.scrollIntoView({ block: 'center' });
+}
+
 // Moves DOM focus into a line's input: the caret at the end of a text column (or all of it
-// selected), and the input scrolled into view.
+// selected), and the input centred in view.
 function focusInput(
   el: HTMLElement,
   column: TInputColumn,
@@ -286,13 +304,13 @@ function focusInput(
     if (selectAll) selectAllContentEditable(el);
     else if (caretEntry) {
       // Scrolled first: the caret is placed from the text's on-screen position
-      el.scrollIntoView({ block: 'nearest' });
+      centerInView(el);
       setCaretAtX(el, caretEntry.x, caretEntry.line);
     } else focusContentEditableToEnd(el);
   } else {
     el.focus();
   }
-  el.scrollIntoView({ block: 'nearest' });
+  centerInView(el);
 }
 
 // A focus request for a line whose input isn't rendered yet (scrolled out of the virtualized list,
