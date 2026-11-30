@@ -554,6 +554,8 @@ export default function Waveform({
           ref={waveformViewportRef}
           onPointerDown={(event) => {
             if (dragStateRef.current) return;
+            // Dragging the timeline must not start a text selection once the pointer leaves it
+            event.preventDefault();
             startInteraction();
             waveformDragRef.current = {
               startX: event.clientX,

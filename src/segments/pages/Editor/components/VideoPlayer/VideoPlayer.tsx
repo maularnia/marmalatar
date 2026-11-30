@@ -188,6 +188,8 @@ const VideoPlayerShell = styled.div<{ $hidden?: boolean }>`
   transition: transform 0.1s ease-in-out;
   transform-origin: left top;
   border-radius: ${CSSVar('videoPlayerBorderRadius')};
+  /* Its controls, subtitles and progress bar are dragged over, never selected as text */
+  user-select: none;
   /* Small screens run the player edge to edge, so its corners stay square */
   &.isSmallScreen {
     border-radius: 0;

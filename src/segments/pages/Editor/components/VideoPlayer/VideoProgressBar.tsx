@@ -108,6 +108,8 @@ export default function VideoProgressBar() {
     <Root
       ref={barRef}
       onPointerDown={(event) => {
+        // A drag across the bar seeks: it must not start a text selection on its way out of it
+        event.preventDefault();
         isSeekingRef.current = true;
         seekToClientX(event.clientX);
         updateTooltip(event.clientX, true);
