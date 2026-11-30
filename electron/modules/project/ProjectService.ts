@@ -13,7 +13,7 @@ import {
   type TProjectListEntry,
 } from '../../../bridge/definitions/projectEntry';
 import {
-  ProjectStateV2Schema,
+  ProjectStateV3Schema,
   type ProjectState,
   type TProjectStatePrefs,
 } from '../../../bridge/definitions/projectState';
@@ -82,7 +82,7 @@ function extractProjectFile(file: TScanEntry): TExtracted | null {
   };
 }
 
-const DEFAULT_STATE: ProjectState = ProjectStateV2Schema.parse({});
+const DEFAULT_STATE: ProjectState = ProjectStateV3Schema.parse({});
 
 // The stored state brought up to the current contract version
 function readState(state: ProjectState | undefined): ProjectState {
@@ -314,13 +314,14 @@ export class ProjectService extends Service<TProjectData> {
         const entry = list[projectId];
         if (!entry) throw new Error(`No project with id ${projectId} in the tracked folder`);
         const current = readState(entry.state);
-        const { editorMode, isVideoCollapsed, videoPath, audioTrackId } = prefs;
+        const { editorMode, isVideoCollapsed, videoPath, audioTrackId, position } = prefs;
         const videoChanged = videoPath !== undefined && videoPath !== current.videoPath;
-        const state = ProjectStateV2Schema.parse({
+        const state = ProjectStateV3Schema.parse({
           ...current,
           ...(editorMode !== undefined && { editorMode }),
           ...(isVideoCollapsed !== undefined && { isVideoCollapsed }),
           ...(videoPath !== undefined && { videoPath }),
+          ...(position !== undefined && { position }),
           ...(audioTrackId !== undefined
             ? { audioTrackId }
             : videoChanged && { audioTrackId: null }),

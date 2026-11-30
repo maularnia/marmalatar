@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ThemeColors } from '@src/theme/utils';
 import { defineVersionedContract, createVersionedReader } from '@bridge/versioning';
-import { ProjectStateV2Schema } from '@bridge/definitions/projectState';
+import { ProjectStateV3Schema } from '@bridge/definitions/projectState';
 import {
   GlossaryFileHeaderSchema,
   GlossaryPairSchema,
@@ -122,7 +122,7 @@ export const readProjectSaveFile = createVersionedReader(ProjectSaveVersioning);
 // the .mrml file (it isn't project content). Re-exported from the shared bridge contract as-is --
 // no FE-only enums involved. The renderer writes only the preferences in it, see
 // TProjectStatePrefs.
-export const ProjectEditorStateSchema = ProjectStateV2Schema;
+export const ProjectEditorStateSchema = ProjectStateV3Schema;
 
 export type TProjectEditorState = z.infer<typeof ProjectEditorStateSchema>;
 

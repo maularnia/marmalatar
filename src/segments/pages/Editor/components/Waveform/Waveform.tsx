@@ -1,3 +1,4 @@
+import { getNeighbourBounds } from '@utils/lineTiming';
 import { media } from '@src/services/media';
 import { editor } from '@src/services/project';
 import Tooltip, { TooltipComplex, TooltipKeystrokeHint, TooltipSimple } from '@src/toolkit/Tooltip';
@@ -18,7 +19,7 @@ import { useRenderCache } from '../../hooks/useRenderCache';
 import type { DragMode } from './types';
 import WaveformEntry from './WaveformEntry';
 import WaveformTile from './WaveformTile';
-import { throttle } from '@utils/throttle';
+import { useDebouncedCallback } from '@utils/useDebouncedCallback';
 import { getWaveformEntryFingerprint } from './useWaveformEntryFingerprint';
 
 type WaveformProps = {
@@ -31,11 +32,10 @@ type WaveformProps = {
 };
 
 const PX_PER_SECOND = 30;
-// Lines shorter than this mark their roles with dots instead of letter tags
-const SHORT_LINE_MS = 1500;
 const CURSOR_OFFSET_RATIO = 0.3;
 const MIN_GAP_MS = 50;
-const WHEEL_SEEK_STEP_RATIO = 0.0005;
+// One wheel step moves the timeline by the same time whatever the video's length
+const WHEEL_SEEK_STEP_MS = 1000;
 // While the timeline is dragged or wheel-scrolled it follows every event on its own (straight to
 // the DOM), detached from the store. The video frame follows at most FRAME_SEEKS_PER_SECOND (each
 // seek makes the browser decode a frame); the store -- the time, the active line and so the rows
@@ -159,13 +159,16 @@ export default function Waveform({
   onLineTimingChange,
 }: WaveformProps) {
   const { t } = useTranslation('tooltips');
-  const [size, theme, characterPool, timeAdjustmentStep, isBusy] = useAppSelectors(
+  const [size, theme, characterPool, timeAdjustmentStep, isAiBusy, isTableLocked] = useAppSelectors(
     settings.selectScreenSize,
     settings.selectCurrentThemeData,
     editor.selectCharacterPool,
     settings.selectTimeAdjustmentStep,
-    ai.selectIsBusy
+    ai.selectIsBusy,
+    editor.selectIsTableLocked
   );
+  // The table's measuring pass after a project opens locks editing like a running translation does
+  const isBusy = isAiBusy || isTableLocked;
   // All lines move by the step only while there's room: none may start before 0 or, once the
   // video's length is known, end after it
   const hasLines = translationLines.length > 0;
@@ -192,31 +195,28 @@ export default function Waveform({
   const isInteractingRef = useRef(false);
   const viewTimeMsRef = useRef(0);
   // Only the video and audio elements, no store: the picture follows the drag
-  const frameSeekRef = useRef(
-    throttle((ms: number) => {
+  // Leading: the first move of a drag answers at once
+  const frameSeek = useDebouncedCallback(
+    (ms: number) => {
       const seconds = ms / 1000;
       const video = media.getVideoElement();
       const audio = media.getAudioElement();
       if (video) video.currentTime = seconds;
       if (audio) audio.currentTime = seconds;
-    }, 1000 / FRAME_SEEKS_PER_SECOND)
+    },
+    1000 / FRAME_SEEKS_PER_SECOND,
+    { leading: true }
   );
   // The store's time and active line, and this component's render (tiles and line blocks mounted
   // around the new position)
-  const storeSeekRef = useRef(
-    throttle((ms: number) => {
+  const storeSeek = useDebouncedCallback(
+    (ms: number) => {
       media.seekToMs(ms);
       setCurrentTimeMs(ms);
-    }, 1000 / STORE_UPDATES_PER_SECOND)
+    },
+    1000 / STORE_UPDATES_PER_SECOND,
+    { leading: true }
   );
-  useEffect(() => {
-    const frameSeek = frameSeekRef.current;
-    const storeSeek = storeSeekRef.current;
-    return () => {
-      frameSeek.cancel();
-      storeSeek.cancel();
-    };
-  }, []);
 
   const { getCached, setCached } = useRenderCache<TSubtitleLine, number, ReactElement>(
     translationLines,
@@ -237,10 +237,9 @@ export default function Waveform({
       const direction = Math.sign(event.deltaY);
       if (direction === 0) return;
 
-      const step = videoDurationMs * WHEEL_SEEK_STEP_RATIO;
       interactionRef.current.start();
       interactionRef.current.moveTo(
-        clamp(viewTimeMsRef.current + direction * step, 0, videoDurationMs)
+        clamp(viewTimeMsRef.current + direction * WHEEL_SEEK_STEP_MS, 0, videoDurationMs)
       );
     };
 
@@ -301,16 +300,6 @@ export default function Waveform({
 
   const pxToTime = (px: number) => (videoDurationMs ? (px / canvasWidth) * videoDurationMs : 0);
 
-  function getNeighborBounds(lineIndex: number) {
-    const prev = lineIndex > 0 ? translationLines[lineIndex - 1] : null;
-    const next = lineIndex < translationLines.length - 1 ? translationLines[lineIndex + 1] : null;
-
-    return {
-      minStart: prev ? prev.end_time + MIN_GAP_MS : 0,
-      maxEnd: next ? next.start_time - MIN_GAP_MS : (videoDurationMs ?? Number.MAX_SAFE_INTEGER),
-    };
-  }
-
   function applyDrag(pointerX: number) {
     const drag = dragStateRef.current;
     if (!drag || !videoDurationMs) return;
@@ -318,7 +307,14 @@ export default function Waveform({
     const deltaTime = pxToTime(pointerX - drag.pointer_start_x);
     const minDuration = 50;
 
-    const { minStart, maxEnd } = getNeighborBounds(drag.lineIndex);
+    // From the line's timing where the drag started: a neighbour it overlapped then doesn't limit it
+    const { minStart, maxEnd } = getNeighbourBounds(
+      translationLines,
+      drag.lineIndex,
+      drag,
+      MIN_GAP_MS,
+      videoDurationMs
+    );
 
     let nextStart = drag.start_time;
     let nextEnd = drag.end_time;
@@ -377,16 +373,16 @@ export default function Waveform({
   function moveViewTo(ms: number) {
     viewTimeMsRef.current = ms;
     positionTimeline(ms);
-    frameSeekRef.current(ms);
-    storeSeekRef.current(ms);
+    frameSeek(ms);
+    storeSeek(ms);
   }
 
   // The final position lands in the player and the store at once, then the store leads again
   function endInteraction() {
     if (!isInteractingRef.current) return;
     // Whatever the throttles still hold is superseded by the one final seek below
-    frameSeekRef.current.cancel();
-    storeSeekRef.current.cancel();
+    frameSeek.cancel();
+    storeSeek.cancel();
     isInteractingRef.current = false;
     media.seekToMs(viewTimeMsRef.current);
     setCurrentTimeMs(viewTimeMsRef.current);
@@ -426,8 +422,8 @@ export default function Waveform({
     const handlePointerUp = () => {
       if (dragStateRef.current && !dragStateRef.current.hasMoved) {
         const lineIndex = dragStateRef.current.lineIndex;
-        media.seekToLine(lineIndex);
-        requestAnimationFrame(() => editor.focusLine(lineIndex));
+        // Brought into view even when it's the line already focused (scrolled away since)
+        requestAnimationFrame(() => editor.goToLine(lineIndex, { seek: true, reveal: true }));
       }
       dragStateRef.current = null;
       setDragLineIndex(null);
@@ -465,8 +461,6 @@ export default function Waveform({
     const isActive = activeLineIndex === lineIndex;
     const isFocused = focusedLineIndex === lineIndex;
     const isDragging = dragLineIndex === lineIndex;
-    // Too short a block for letter tags: its roles show as dots only
-    const isShort = line.end_time - line.start_time < SHORT_LINE_MS;
     // Roles without a pool entry (no color to show) are left out
     const characters = parseCharacterList(line.character)
       .map((name) => characterPool.find((character) => character.name === name))
@@ -480,7 +474,6 @@ export default function Waveform({
       isFocused,
       isDragging,
       characterKey: characters.map(({ name, color }) => `${name}:${color}`).join(','),
-      isShort,
     });
 
     const cached = getCached(line.line_no, fingerprint);
@@ -499,7 +492,6 @@ export default function Waveform({
         isFocused={isFocused}
         isDragging={isDragging}
         characters={characters}
-        isShort={isShort}
         onEntryPointerDown={handleEntryPointerDown}
       />
     );
@@ -558,6 +550,8 @@ export default function Waveform({
           ref={waveformViewportRef}
           onPointerDown={(event) => {
             if (dragStateRef.current) return;
+            // Dragging the timeline must not start a text selection once the pointer leaves it
+            event.preventDefault();
             startInteraction();
             waveformDragRef.current = {
               startX: event.clientX,
@@ -590,7 +584,7 @@ export default function Waveform({
             color={ThemeColors.TEXT}
             icon={TIcon.BACKWARD}
             disabled={!canShiftEarlier || isBusy}
-            onClick={() => editor.shiftAllLinesEarlier(timeAdjustmentStep)}
+            onClick={() => editor.shiftAllLines('earlier')}
           />
         </Tooltip>
       </ShiftButtonSlot>
@@ -609,7 +603,7 @@ export default function Waveform({
             color={ThemeColors.TEXT}
             icon={TIcon.FORWARD}
             disabled={!canShiftLater || isBusy}
-            onClick={() => editor.shiftAllLinesLater(timeAdjustmentStep)}
+            onClick={() => editor.shiftAllLines('later')}
           />
         </Tooltip>
       </ShiftButtonSlot>

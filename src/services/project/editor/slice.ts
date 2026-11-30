@@ -3,12 +3,23 @@ import { TColor, TColorCustom } from '@src/theme/definitions';
 import { TCharacter, TInputColumn, TSubtitleLine } from '@src/types';
 import { parseCharacterList, serializeCharacterList } from '@utils/characters';
 import { cleanupEntries, TEntryCleanupOptions } from '@utils/data/entryCleanup';
-import { autoFixTiming, findTimingIssues } from '@utils/tempo';
+import { autoFixTiming, findTimingIssues, type TSplitTiming } from '@utils/tempo';
+import { replaceMatches } from '@utils/findMatches';
 import type { TProjectTempo } from '@bridge/definitions/projectEntry';
 import { folder } from '@src/services/folder';
 import { selectProjectTempo } from '../slice';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
+
+// The table's pre-render (editor.preRenderTable): `idle` until it's asked for (the table renders
+// its rows first), `preRendering` while every row is measured -- `measured` of `total`, behind an
+// info window, the editor locked -- then `preRendered`, and `ready` once the project's opening is
+// over (the editor went to its line, markTableReady in its actions). The table stays blurred until then.
+type TTableMeasure = {
+  status: 'idle' | 'preRendering' | 'preRendered' | 'ready';
+  measured: number;
+  total: number;
+};
 
 type EditorSliceState = {
   // Editor UI memory (not persisted)
@@ -26,10 +37,28 @@ type EditorSliceState = {
   frozenLineNumbers: number[];
   // Device preferences, persisted per project (see project/autosave.ts)
   isVideoCollapsed: boolean;
+  // The table's pre-render after a project opens, and its progress
+  tableMeasure: TTableMeasure;
   mode: TEditorMode;
+  // Find & Replace: the search shown in place of the table's lines (not persisted)
+  search: TSearchState;
 };
 
 type TEditorMode = 'edit' | 'translate';
+
+// The columns Find & Replace searches and moves between. The character column is never part of it.
+export type TSearchColumn = 'source' | 'output';
+
+// Its focus is the editor's own (focusedLineIndex/focusedColumn): while it's open the table lists
+// the found lines instead of every line, through the same rows, refs and focus
+type TSearchState = {
+  isOpen: boolean;
+  query: string;
+  replacement: string;
+  // The lines the last query change found, by number. Rebuilt only when the query changes, so a
+  // row stays listed while the user edits it, even once it no longer matches.
+  resultLineNos: number[];
+};
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -136,7 +165,27 @@ function splitLineTimingsInHalf(line: TSubtitleLine): {
   };
 }
 
+/** Where in a line's duration the razor cuts it (0..1): at the caret's share of the text it's in;
+ * halfway when the caret is at either end (an empty line goes before or after) or isn't known */
+export function getSplitRatio(
+  line: TSubtitleLine,
+  cursorOffset: number | null,
+  column: 'source' | 'output'
+): number {
+  const refLength = column === 'source' ? (line.input?.length ?? 0) : (line.output?.length ?? 0);
+  if (cursorOffset === null || refLength === 0) return 0.5;
+  if (cursorOffset === 0 || cursorOffset >= refLength) return 0.5;
+  return Math.max(0, Math.min(1, cursorOffset / refLength));
+}
+
 // ─── Initial state ────────────────────────────────────────────────────────────
+
+const searchInitialState: TSearchState = {
+  isOpen: false,
+  query: '',
+  replacement: '',
+  resultLineNos: [],
+};
 
 const initialState: EditorSliceState = {
   focusedLineIndex: null,
@@ -150,7 +199,9 @@ const initialState: EditorSliceState = {
   characterPool: [],
   frozenLineNumbers: [],
   isVideoCollapsed: false,
+  tableMeasure: { status: 'idle', measured: 0, total: 0 },
   mode: 'translate',
+  search: searchInitialState,
 };
 
 // ─── Slice ────────────────────────────────────────────────────────────────────
@@ -185,6 +236,7 @@ const editorSlice = createSlice({
       // Drop any stale render cache
       state.renderEpoch += 1;
       state.textSelection = initialState.textSelection;
+      state.tableMeasure = initialState.tableMeasure;
     },
 
     // Translation
@@ -240,19 +292,67 @@ const editorSlice = createSlice({
         state.characterPool = rebuildCharacterPool(state.characterPool, current(state.lines));
       }
     },
-    updateTranslatedText(state, action: PayloadAction<{ lineIndex: number; text: string }>) {
-      const line = state.lines[action.payload.lineIndex];
-      if (line) {
-        addToHistory(state);
-        line.output = action.payload.text;
+    // Changes a character's spelling in every line. Its colour stays; a name another character
+    // already has merges the two into that one. Undo restores the lines and the pool is rebuilt by
+    // name from them, so a name renamed away comes back with a freshly assigned colour.
+    renameCharacter(state, action: PayloadAction<{ from: string; to: string }>) {
+      const { from } = action.payload;
+      if (!state.characterPool.some((entry) => entry.name === from)) return;
+      const to = action.payload.to.trim();
+      if (!to || to === from) return;
+      addToHistory(state);
+      for (const line of state.lines) {
+        const names = parseCharacterList(line.character);
+        if (!names.includes(from)) continue;
+        line.character = serializeCharacterList(names.map((name) => (name === from ? to : name)));
       }
+      const isMerge = state.characterPool.some((entry) => entry.name === to);
+      state.characterPool = isMerge
+        ? state.characterPool.filter((entry) => entry.name !== from)
+        : state.characterPool.map((entry) =>
+            entry.name === from ? { ...entry, name: to } : entry
+          );
     },
-    updateSourceText(state, action: PayloadAction<{ lineIndex: number; text: string }>) {
-      const line = state.lines[action.payload.lineIndex];
-      if (line) {
-        addToHistory(state);
-        line.input = action.payload.text;
+    // Replaces a character by several in every line that has it (in its place, repeats within a
+    // line dropped). Names the pool already has keep their colour, new ones get a free one.
+    splitCharacter(state, action: PayloadAction<{ from: string; into: string[] }>) {
+      const { from, into } = action.payload;
+      if (!state.characterPool.some((entry) => entry.name === from)) return;
+      addToHistory(state);
+      for (const line of state.lines) {
+        const names = parseCharacterList(line.character);
+        if (!names.includes(from)) continue;
+        line.character = serializeCharacterList([
+          ...new Set(names.flatMap((name) => (name === from ? into : [name]))),
+        ]);
       }
+      state.characterPool = rebuildCharacterPool(state.characterPool, current(state.lines));
+    },
+    // Drops a character from the pool and from every line that has it
+    removeCharacter(state, action: PayloadAction<string>) {
+      const name = action.payload;
+      if (!state.characterPool.some((entry) => entry.name === name)) return;
+      addToHistory(state);
+      for (const line of state.lines) {
+        const names = parseCharacterList(line.character);
+        if (names.includes(name)) {
+          line.character = serializeCharacterList(names.filter((entry) => entry !== name));
+        }
+      }
+      state.characterPool = state.characterPool.filter((entry) => entry.name !== name);
+    },
+    // A line's source or translation text. Internal: editor.updateLineText also auto-marks a
+    // translated line completed
+    lineTextUpdated(
+      state,
+      action: PayloadAction<{ lineIndex: number; text: string; column: 'source' | 'output' }>
+    ) {
+      const { lineIndex, text, column } = action.payload;
+      const line = state.lines[lineIndex];
+      if (!line) return;
+      addToHistory(state);
+      if (column === 'source') line.input = text;
+      else line.output = text;
     },
     setLineCompleted(
       state,
@@ -300,19 +400,23 @@ const editorSlice = createSlice({
       state.lines = renormalizeLineNumbers(newLines);
       state.totalLinesToTranslate = state.lines.length;
     },
-    shiftAllLinesEarlier(state, action: PayloadAction<number>) {
-      const requestedAmount = Math.max(0, action.payload);
+    // Every line by `amount` ms. Earlier stops at zero: the first line never starts before it
+    allLinesShifted(
+      state,
+      action: PayloadAction<{ direction: 'earlier' | 'later'; amount: number }>
+    ) {
+      const { direction } = action.payload;
+      const requestedAmount = Math.max(0, action.payload.amount);
       if (requestedAmount === 0 || state.lines.length === 0) return;
+      if (direction === 'later') {
+        addToHistory(state);
+        state.lines = shiftLines(state.lines, requestedAmount);
+        return;
+      }
       const earliestStartTime = Math.min(...state.lines.map((line) => line.start_time));
       const actualShift = Math.min(requestedAmount, Math.max(0, earliestStartTime));
       addToHistory(state);
       state.lines = shiftLines(state.lines, -actualShift);
-    },
-    shiftAllLinesLater(state, action: PayloadAction<number>) {
-      const requestedAmount = Math.max(0, action.payload);
-      if (requestedAmount === 0) return;
-      addToHistory(state);
-      state.lines = shiftLines(state.lines, requestedAmount);
     },
     lineRemoved(state, action: PayloadAction<number>) {
       addToHistory(state);
@@ -345,6 +449,7 @@ const editorSlice = createSlice({
       state.totalLinesToTranslate = initialState.totalLinesToTranslate;
       state.characterPool = initialState.characterPool;
       state.isVideoCollapsed = initialState.isVideoCollapsed;
+      state.tableMeasure = initialState.tableMeasure;
       state.mode = initialState.mode;
     },
     lineInserted(
@@ -389,83 +494,68 @@ const editorSlice = createSlice({
         lineIndex: number;
         cursorOffset: number | null;
         column: 'source' | 'output';
+        /** Where the halves end and start, worked out (and checked) by splitLine */
+        timing: TSplitTiming;
       }>
     ) {
-      const { lineIndex, cursorOffset, column } = action.payload;
+      const { lineIndex, cursorOffset, column, timing } = action.payload;
       const line = state.lines[lineIndex];
       if (!line) return;
-
+      const { firstEnd, secondStart } = timing;
+      const ratio = getSplitRatio(line, cursorOffset, column);
       const refLength =
         column === 'source' ? (line.input?.length ?? 0) : (line.output?.length ?? 0);
 
-      let newLines: TSubtitleLine[] | null = null;
+      let newLines: TSubtitleLine[];
 
       if (cursorOffset === 0) {
         // Cursor at very beginning → insert empty line before, current line takes second half
-        const { firstEnd, secondStart, valid } = splitLineTimingsInHalf(line);
-        if (valid) {
-          newLines = [...state.lines];
-          newLines[lineIndex] = { ...line, start_time: secondStart };
-          newLines.splice(lineIndex, 0, {
-            line_no: 0,
-            start_time: line.start_time,
-            end_time: firstEnd,
-            input: '',
-            output: '',
-          });
-        }
+        newLines = [...state.lines];
+        newLines[lineIndex] = { ...line, start_time: secondStart };
+        newLines.splice(lineIndex, 0, {
+          line_no: 0,
+          start_time: line.start_time,
+          end_time: firstEnd,
+          input: '',
+          output: '',
+        });
       } else if (cursorOffset !== null && refLength > 0 && cursorOffset >= refLength) {
         // Cursor at very end → insert empty line after, current line takes first half
-        const { firstEnd, secondStart, valid } = splitLineTimingsInHalf(line);
-        if (valid) {
-          newLines = [...state.lines];
-          newLines[lineIndex] = { ...line, end_time: firstEnd };
-          newLines.splice(lineIndex + 1, 0, {
-            line_no: 0,
-            start_time: secondStart,
-            end_time: line.end_time,
-            input: '',
-            output: '',
-          });
-        }
+        newLines = [...state.lines];
+        newLines[lineIndex] = { ...line, end_time: firstEnd };
+        newLines.splice(lineIndex + 1, 0, {
+          line_no: 0,
+          start_time: secondStart,
+          end_time: line.end_time,
+          input: '',
+          output: '',
+        });
       } else {
         // Normal split at cursor position
-        const ratio =
-          cursorOffset !== null && refLength > 0
-            ? Math.max(0, Math.min(1, cursorOffset / refLength))
-            : 0.5;
-        const span = line.end_time - line.start_time;
-        const splitPoint = line.start_time + Math.round(span * ratio);
-        const firstEnd = splitPoint - 1;
-        const secondStart = splitPoint + 1;
-        if (firstEnd - line.start_time >= 100 && line.end_time - secondStart >= 100) {
-          const outputLength = line.output?.length ?? 0;
-          const inputLength = line.input?.length ?? 0;
-          const outputSplitAt =
-            column === 'source'
-              ? Math.round(outputLength * ratio)
-              : (cursorOffset ?? Math.round(outputLength / 2));
-          const inputSplitAt =
-            column === 'source'
-              ? (cursorOffset ?? Math.round(inputLength / 2))
-              : Math.round(inputLength * ratio);
-          newLines = [...state.lines];
-          newLines[lineIndex] = {
-            ...line,
-            end_time: firstEnd,
-            output: (line.output ?? '').substring(0, outputSplitAt).trimEnd(),
-            input: (line.input ?? '').substring(0, inputSplitAt).trimEnd(),
-          };
-          newLines.splice(lineIndex + 1, 0, {
-            ...line,
-            start_time: secondStart,
-            output: (line.output ?? '').substring(outputSplitAt).trimStart(),
-            input: (line.input ?? '').substring(inputSplitAt).trimStart(),
-          });
-        }
+        const outputLength = line.output?.length ?? 0;
+        const inputLength = line.input?.length ?? 0;
+        const outputSplitAt =
+          column === 'source'
+            ? Math.round(outputLength * ratio)
+            : (cursorOffset ?? Math.round(outputLength / 2));
+        const inputSplitAt =
+          column === 'source'
+            ? (cursorOffset ?? Math.round(inputLength / 2))
+            : Math.round(inputLength * ratio);
+        newLines = [...state.lines];
+        newLines[lineIndex] = {
+          ...line,
+          end_time: firstEnd,
+          output: (line.output ?? '').substring(0, outputSplitAt).trimEnd(),
+          input: (line.input ?? '').substring(0, inputSplitAt).trimEnd(),
+        };
+        newLines.splice(lineIndex + 1, 0, {
+          ...line,
+          start_time: secondStart,
+          output: (line.output ?? '').substring(outputSplitAt).trimStart(),
+          input: (line.input ?? '').substring(inputSplitAt).trimStart(),
+        });
       }
-
-      if (newLines === null) return;
 
       addToHistory(state);
       state.lines = renormalizeLineNumbers(newLines);
@@ -528,6 +618,48 @@ const editorSlice = createSlice({
         }
       });
     },
+    // Find & Replace's "replace all": every occurrence of the query in the given lines' columns,
+    // as one undo step. Lines are picked by number, as the search lists them.
+    textReplacedInLines(
+      state,
+      action: PayloadAction<{
+        lineNos: number[];
+        query: string;
+        replacement: string;
+        columns: ('source' | 'output')[];
+      }>
+    ) {
+      const { query, replacement, columns } = action.payload;
+      if (!query) return;
+      const lineNos = new Set(action.payload.lineNos);
+      addToHistory(state);
+      for (const line of state.lines) {
+        if (!lineNos.has(line.line_no)) continue;
+        if (columns.includes('source')) {
+          line.input = replaceMatches(line.input, query, replacement);
+        }
+        if (columns.includes('output') && line.output) {
+          line.output = replaceMatches(line.output, query, replacement);
+        }
+      }
+    },
+    // Find & Replace. No reset on a project change: that can't happen while it's open -- reaching
+    // that UI is a click outside it, which closes and resets it first.
+    searchOpened(state, action: PayloadAction<{ lineNos: number[] }>) {
+      if (state.search.isOpen) return;
+      state.search.isOpen = true;
+      state.search.resultLineNos = action.payload.lineNos;
+    },
+    searchClosed(state) {
+      state.search = searchInitialState;
+    },
+    searchQueryChanged(state, action: PayloadAction<{ query: string; lineNos: number[] }>) {
+      state.search.query = action.payload.query;
+      state.search.resultLineNos = action.payload.lineNos;
+    },
+    setSearchReplacement(state, action: PayloadAction<string>) {
+      state.search.replacement = action.payload;
+    },
     allTranslatedLinesCompleted(state) {
       addToHistory(state);
       state.lines.forEach((line) => {
@@ -543,6 +675,9 @@ const editorSlice = createSlice({
     // Device preferences
     setVideoCollapsed(state, action: PayloadAction<boolean>) {
       state.isVideoCollapsed = action.payload;
+    },
+    setTableMeasure(state, action: PayloadAction<TTableMeasure>) {
+      state.tableMeasure = action.payload;
     },
     setEditorMode(state, action: PayloadAction<TEditorMode>) {
       state.mode = action.payload;
@@ -568,6 +703,7 @@ const editorSlice = createSlice({
       state.renderEpoch += 1;
       state.textSelection = initialState.textSelection;
       state.frozenLineNumbers = [];
+      state.search = searchInitialState;
     });
   },
   selectors: {
@@ -584,9 +720,19 @@ const editorSlice = createSlice({
     selectCharacterPool: (state) => state.characterPool,
     // Video UI
     selectIsVideoCollapsed: (state) => state.isVideoCollapsed,
+    selectTableMeasure: (state) => state.tableMeasure,
+    selectIsTableLocked: (state) => state.tableMeasure.status === 'preRendering',
     selectEditorMode: (state) => state.mode,
     selectIsEditMode: (state) => state.mode === 'edit',
     selectFrozenLineNumbers: (state) => state.frozenLineNumbers,
+    // Find & Replace
+    selectIsSearchOpen: (state) => state.search.isOpen,
+    selectSearchQuery: (state) => state.search.query,
+    selectSearchReplacement: (state) => state.search.replacement,
+    selectSearchResultLineNos: (state) => state.search.resultLineNos,
+    // Replace mode: on whenever there's something to replace with
+    selectIsReplaceMode: (state) => state.search.replacement !== '',
+    selectCanReplaceAll: (state) => state.search.replacement !== '' && state.search.query !== '',
   },
 });
 
@@ -602,14 +748,15 @@ export const {
   restoreHistory,
   addTranslatedLine,
   updateTranslationCharacter,
-  updateTranslatedText,
-  updateSourceText,
+  renameCharacter,
+  splitCharacter,
+  removeCharacter,
+  lineTextUpdated,
   setLineCompleted,
   linesMerged,
   lineInserted,
   lineSplit,
-  shiftAllLinesEarlier,
-  shiftAllLinesLater,
+  allLinesShifted,
   lineRemoved,
   setTotalLinesToTranslate,
   clearFileData,
@@ -618,10 +765,17 @@ export const {
   tempoAutoFixed,
   allSourceCopiedToOutput,
   allTranslatedLinesCompleted,
+  textReplacedInLines,
+  // Find & Replace
+  searchOpened,
+  searchClosed,
+  searchQueryChanged,
+  setSearchReplacement,
   // Character pool
   setCharacterPool,
   // Device preferences
   setVideoCollapsed,
+  setTableMeasure,
   setEditorMode,
   // Frozen lines
   setFrozenLineNumbers,
@@ -639,10 +793,34 @@ export const {
   selectCanRedo,
   selectCharacterPool,
   selectIsVideoCollapsed,
+  selectTableMeasure,
+  selectIsTableLocked,
   selectEditorMode,
   selectIsEditMode,
   selectFrozenLineNumbers,
+  selectIsSearchOpen,
+  selectSearchQuery,
+  selectSearchReplacement,
+  selectIsReplaceMode,
+  selectCanReplaceAll,
 } = editorSlice.selectors;
+
+// Find & Replace's listed lines, in project order: the found line numbers that still exist (a line
+// merged or removed since, by undo for instance, drops out)
+export const selectSearchResultLines = createSelector(
+  [editorSlice.selectors.selectSearchResultLineNos, selectLines],
+  (lineNos, lines) => {
+    const found = new Set(lineNos);
+    return lines.filter((line) => found.has(line.line_no));
+  }
+);
+
+// The lines the table lists: Find & Replace's results while it's open, every line otherwise. Row
+// navigation walks this list.
+export const selectDisplayedLines = createSelector(
+  [selectIsSearchOpen, selectSearchResultLines, selectLines],
+  (isSearchOpen, resultLines, lines) => (isSearchOpen ? resultLines : lines)
+);
 
 const NO_TIMING_ISSUES: boolean[] = [];
 

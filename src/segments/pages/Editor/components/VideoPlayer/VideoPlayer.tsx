@@ -60,6 +60,12 @@ const ControlBar = styled.div`
     }
   }
 
+  /* Gone entirely once playback starts, so nothing covers the picture: pointing at the player
+     brings it back as usual, and it stays barely there from then on */
+  &.isHiddenWhilePlaying {
+    opacity: 0;
+  }
+
   /* Without a video there's nothing to fade over: the bar stays fully visible until one is picked */
   &.noVideo {
     opacity: 1;
@@ -188,6 +194,8 @@ const VideoPlayerShell = styled.div<{ $hidden?: boolean }>`
   transition: transform 0.1s ease-in-out;
   transform-origin: left top;
   border-radius: ${CSSVar('videoPlayerBorderRadius')};
+  /* Its controls, subtitles and progress bar are dragged over, never selected as text */
+  user-select: none;
   /* Small screens run the player edge to edge, so its corners stay square */
   &.isSmallScreen {
     border-radius: 0;
@@ -255,6 +263,8 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     audioTrackCount,
     audioTrack,
     theme,
+    isEditMode,
+    isTableLocked,
   ] = useAppSelectors(
     editor.selectLines,
     media.selectActiveLineIndex,
@@ -265,7 +275,9 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     editor.selectIsVideoCollapsed,
     media.selectAudioTrackCount,
     media.selectAudioTrack,
-    settings.selectCurrentThemeData
+    settings.selectCurrentThemeData,
+    editor.selectIsEditMode,
+    editor.selectIsTableLocked
   );
   // The top panel's text, key hints and buttons take the theme's panel color (its text color),
   // readable on the panel's own theme-background gradient
@@ -281,12 +293,22 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
   // Follows the video element's own play/pause events (see the effect below), starting from its
   // state when the player mounts
   const [isPlaying, setIsPlaying] = useState(() => !(media.getVideoElement()?.paused ?? true));
+  // The control bar vanishes when playback starts, until the player is pointed at or another video
+  // is picked: then it's back to barely there
+  const [isBarHiddenWhilePlaying, setIsBarHiddenWhilePlaying] = useState(false);
+  const [barVideoFilePath, setBarVideoFilePath] = useState(videoFilePath);
+  if (barVideoFilePath !== videoFilePath) {
+    setBarVideoFilePath(videoFilePath);
+    setIsBarHiddenWhilePlaying(false);
+  }
 
   const activeLine = activeLineIndex != null ? lines[activeLineIndex] : null;
-  const activeLineWordArray = (
-    (activeLine?.output?.trim() || activeLine?.input?.trim()) ??
-    ''
-  ).split('\n');
+  // The text being worked on: the source while editing it, otherwise the translation, falling
+  // back to the source until there is one
+  const activeLineText = isEditMode
+    ? activeLine?.input?.trim()
+    : activeLine?.output?.trim() || activeLine?.input?.trim();
+  const activeLineWordArray = (activeLineText ?? '').split('\n');
   useEffect(() => {
     let intervalId: ReturnType<typeof setInterval> | null = null;
     const video = media.getVideoElement();
@@ -315,6 +337,7 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     };
     const handlePlay = () => {
       setIsPlaying(true);
+      setIsBarHiddenWhilePlaying(true);
       startUpdates();
       onPlaybackResume?.();
     };
@@ -383,7 +406,11 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
   const isCenterSelectShown = !videoFilePath && !effectiveCollapsed;
   const controlBar = (
     <ControlBar
-      className={classNames({ isCollapsed: effectiveCollapsed, noVideo: !videoFilePath })}
+      className={classNames({
+        isCollapsed: effectiveCollapsed,
+        noVideo: !videoFilePath,
+        isHiddenWhilePlaying: isBarHiddenWhilePlaying,
+      })}
       style={{ color: CSSColor(panelColor, TShade.DEFAULT, 100) }}
     >
       <ControlBarPanel className={classNames({ isCollapsed: effectiveCollapsed })}>
@@ -439,9 +466,12 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
     <VideoStage
       className={classNames({ isCollapsed: effectiveCollapsed, isLargeScreen })}
       tabIndex={1}
+      onPointerEnter={() => setIsBarHiddenWhilePlaying(false)}
     >
       {!isControlBarInShell && controlBar}
       <VideoPlayerShell
+        // Its progress bar grows while it's hovered (VideoProgressBar)
+        data-video-player
         $hidden={effectiveCollapsed}
         className={classNames({ isSmallScreen })}
         style={{ aspectRatio }}
@@ -479,6 +509,7 @@ export default function VideoPlayer({ onPlaybackPause, onPlaybackResume }: Video
                 icon={isPlaying ? TIcon.PLAYBACK_STOP : TIcon.PLAY}
                 // Keeps focus on the line being edited: playing starts from the focused line
                 onMouseDown={(e) => e.preventDefault()}
+                disabled={isTableLocked}
                 onClick={() => editor.playFocusedLine()}
               />
             </Tooltip>

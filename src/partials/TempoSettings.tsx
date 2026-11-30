@@ -10,8 +10,9 @@ import { useLanguageOptions } from '@utils/languageLabels';
 import { applyTempoStandard } from '@utils/tempoTemplates';
 import { TEMPO_STANDARD_CUSTOM } from '@bridge/definitions/projectEntry';
 import Tooltip, { TooltipSimple } from '@ui-toolkit/Tooltip';
-import { type PropsWithChildren, useMemo, useState } from 'react';
+import { type ChangeEvent, type PropsWithChildren, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { keepDigitsOnly } from '@utils/input';
 import { useTranslation } from 'react-i18next';
 
 type TTempoField =
@@ -102,9 +103,10 @@ export default function TempoSettings() {
   if (!isProjectOpen) return null;
 
   // Same contract as the Sync inputs: an invalid value shows its error and never reaches the store
-  // (and so never the file); a valid whole number >= 1 is applied at once
-  const registerLimit = (field: TTempoField) =>
-    register(field, {
+  // (and so never the file); a valid whole number >= 1 is applied at once. Anything but digits
+  // (letters, a minus, a decimal point) is dropped as it's typed or pasted, before the form reads it
+  const registerLimit = (field: TTempoField) => {
+    const { onChange, ...registered } = register(field, {
       required: t('errors:settings.tempoRequired'),
       min: { value: 1, message: t('errors:settings.tempoMin') },
       valueAsNumber: true,
@@ -116,6 +118,15 @@ export default function TempoSettings() {
         }
       },
     });
+    return {
+      ...registered,
+      inputMode: 'numeric' as const,
+      onChange: (e: ChangeEvent<HTMLInputElement>) => {
+        keepDigitsOnly(e.currentTarget);
+        return onChange(e);
+      },
+    };
+  };
 
   return (
     <FormsRow animated>

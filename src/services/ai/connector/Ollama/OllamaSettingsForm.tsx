@@ -1,3 +1,4 @@
+import { useDebouncedCallback } from '@utils/useDebouncedCallback';
 import { useAppSelectors } from '@store/hooks';
 import { ai } from '@src/services/ai';
 import { aiClients } from '@src/services/ai/connector/clients';
@@ -89,8 +90,6 @@ export default function OllamaSettingsForm({ onSettingsValidChange }: AiClientSe
   const onSettingsValidChangeRef = useRef(onSettingsValidChange);
   onSettingsValidChangeRef.current = onSettingsValidChange;
 
-  const commitDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reconnectDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Endpoint value the current `connected` status actually verified -- lets the reconnect-debounce
   // effect below tell "endpoint genuinely changed" apart from "this effect just re-ran for some
   // unrelated reason", so a green status stays stale until the endpoint really changes.
@@ -154,6 +153,24 @@ export default function OllamaSettingsForm({ onSettingsValidChange }: AiClientSe
     onSettingsValidChangeRef.current(isValid);
   }, [isValid]);
 
+  // The context-window re-estimate after a settings commit: at most every
+  // SETTINGS_COMMIT_DEBOUNCE_MS, and still run if settings close meanwhile
+  const reestimate = useDebouncedCallback(
+    () => void ai.estimateContextWindowUsage(),
+    SETTINGS_COMMIT_DEBOUNCE_MS,
+    { onUnmount: 'flush' }
+  );
+  // Re-ping with the latest endpoint, at most every RECONNECT_DEBOUNCE_MS; dropped when the form closes
+  const reconnect = useDebouncedCallback((endpoint: string) => {
+    if (validateEndpoint(endpoint)) return;
+    if (
+      connectionStatusRef.current === 'connected' &&
+      lastVerifiedEndpointRef.current === endpoint
+    ) {
+      return;
+    }
+    void handleConnect();
+  }, RECONNECT_DEBOUNCE_MS);
   // Commits as soon as the endpoint alone is valid -- not gated on the whole form (`isValid`),
   // since that would deadlock: `model` is required for `isValid`, but the model dropdown can only
   // be populated by a successful ping(), which itself requires settings to already be committed
@@ -163,10 +180,7 @@ export default function OllamaSettingsForm({ onSettingsValidChange }: AiClientSe
     if (validateEndpoint(values.endpoint ?? '')) return;
     client.setCurrentSettings(getValues());
     if (!isValid) return;
-    if (commitDebounceRef.current) clearTimeout(commitDebounceRef.current);
-    commitDebounceRef.current = setTimeout(() => {
-      void ai.estimateContextWindowUsage();
-    }, SETTINGS_COMMIT_DEBOUNCE_MS);
+    reestimate();
   }, [
     isValid,
     values.endpoint,
@@ -174,6 +188,7 @@ export default function OllamaSettingsForm({ onSettingsValidChange }: AiClientSe
     values.context_length,
     values.lines_per_request,
     getValues,
+    reestimate,
   ]);
 
   // Re-ping/re-list-models after the user finishes editing the endpoint, decoupled from the
@@ -181,22 +196,8 @@ export default function OllamaSettingsForm({ onSettingsValidChange }: AiClientSe
   // changed since that connection was verified -- this effect's dependency also fires once on
   // initial mount, which the hydration effect above already handled (live connect or stale reuse).
   useEffect(() => {
-    if (reconnectDebounceRef.current) clearTimeout(reconnectDebounceRef.current);
-    reconnectDebounceRef.current = setTimeout(() => {
-      const endpoint = values.endpoint ?? '';
-      if (validateEndpoint(endpoint)) return;
-      if (
-        connectionStatusRef.current === 'connected' &&
-        lastVerifiedEndpointRef.current === endpoint
-      ) {
-        return;
-      }
-      void handleConnect();
-    }, RECONNECT_DEBOUNCE_MS);
-    return () => {
-      if (reconnectDebounceRef.current) clearTimeout(reconnectDebounceRef.current);
-    };
-  }, [values.endpoint, handleConnect]);
+    reconnect(values.endpoint ?? '');
+  }, [values.endpoint, handleConnect, reconnect]);
 
   return (
     <>

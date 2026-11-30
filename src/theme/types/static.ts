@@ -14,6 +14,7 @@ export type TThemeStaticSizesChapter = TThemeVarsChapter<{
   size2: string;
   size4: string;
   size6: string;
+  size8: string;
   size10: string;
   size12: string;
   size14: string;
@@ -155,6 +156,11 @@ export type TThemeStaticWaveformsChapter = TThemeVarsChapter<{
   waveformHeight: string;
   waveformSpacingY: string;
   waveformSpacingX: string;
+  waveformRoleGap: string;
+  waveformRoleDotSize: string;
+  waveformRoleStripeWidth: string;
+  waveformRoleStripeHeight: string;
+  waveformRoleVerticalDotSize: string;
 }>;
 
 export type TThemeStaticInputsChapter = TThemeVarsChapter<{

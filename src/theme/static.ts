@@ -44,6 +44,7 @@ const sizeValues = {
   size2: '2px',
   size4: '4px',
   size6: '6px',
+  size8: '8px',
   size10: '10px',
   size12: '12px',
   size14: '14px',
@@ -142,6 +143,7 @@ const sizes: TThemeStaticSizesChapter = {
   ...new ThemeVariable('size2', sizeValues.size2).register(),
   ...new ThemeVariable('size4', sizeValues.size4).register(),
   ...new ThemeVariable('size6', sizeValues.size6).register(),
+  ...new ThemeVariable('size8', sizeValues.size8).register(),
   ...new ThemeVariable('size10', sizeValues.size10).register(),
   ...new ThemeVariable('size12', sizeValues.size12).register(),
   ...new ThemeVariable('size14', sizeValues.size14).register(),
@@ -240,6 +242,13 @@ const waveforms: TThemeStaticWaveformsChapter = {
   ...new ThemeVariable('waveformHeight', sizeValues.size56).register(),
   ...new ThemeVariable('waveformSpacingY', CSSVar('size4')).register(),
   ...new ThemeVariable('waveformSpacingX', CSSVar('size4')).register(),
+  // A block's role markers, from the largest to the smallest a block falls back to as it narrows.
+  // Plain px, not CSSVar references: the waveform also reads them as numbers to pick the one that fits
+  ...new ThemeVariable('waveformRoleGap', sizeValues.size1).register(),
+  ...new ThemeVariable('waveformRoleDotSize', sizeValues.size8).register(),
+  ...new ThemeVariable('waveformRoleStripeWidth', sizeValues.size1).register(),
+  ...new ThemeVariable('waveformRoleStripeHeight', sizeValues.size8).register(),
+  ...new ThemeVariable('waveformRoleVerticalDotSize', sizeValues.size2).register(),
 };
 
 const windows: TThemeStaticWindowsChapter = {
@@ -456,7 +465,7 @@ const emojiPicker: TThemeStaticEmojiPickerChapter = {
 };
 
 const mark: TThemeStaticMarkChapter = {
-  ...new ThemeVariable('markBorderRadius', CSSVar('size2')).register(),
+  ...new ThemeVariable('markBorderRadius', CSSVar('size6')).register(),
   ...new ThemeVariable('markUnderlineWidth', CSSVar('size2')).register(),
 };
 

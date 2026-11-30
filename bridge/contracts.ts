@@ -9,7 +9,11 @@
 // to build each contract's version config and reader.
 import { defineVersionedContract, createVersionedReader } from './versioning';
 import { AppSettingsContractV1Schema } from './definitions/appSettings';
-import { ProjectStateV1Schema, ProjectStateV2Schema } from './definitions/projectState';
+import {
+  ProjectStateV1Schema,
+  ProjectStateV2Schema,
+  ProjectStateV3Schema,
+} from './definitions/projectState';
 import { OllamaSettingsV1Schema } from './definitions/ollamaSettings';
 import { LMStudioSettingsV1Schema } from './definitions/lmStudioSettings';
 import { DeepLSettingsV1Schema } from './definitions/deepLSettings';
@@ -27,13 +31,15 @@ export const readAppSettingsContract = createVersionedReader(AppSettingsVersioni
 const ProjectStateVersioning = defineVersionedContract({
   name: 'ProjectState',
   minSupportedVersion: 1,
-  currentVersion: 2,
-  schemas: { 1: ProjectStateV1Schema, 2: ProjectStateV2Schema },
+  currentVersion: 3,
+  schemas: { 1: ProjectStateV1Schema, 2: ProjectStateV2Schema, 3: ProjectStateV3Schema },
   transforms: {
     // Progress is recomputed from the file the next time the project service reads it
     1: (data) => ({ ...(data as object), version: 2, translationProgress: 0, audioTrackId: null }),
+    // No position saved yet: the project opens at its first line
+    2: (data) => ({ ...(data as object), version: 3, position: null }),
   },
-  current: ProjectStateV2Schema,
+  current: ProjectStateV3Schema,
 });
 export const readProjectState = createVersionedReader(ProjectStateVersioning);
 

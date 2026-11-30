@@ -179,5 +179,14 @@
   },
   "healthBeaconFailed": {
     "title": "Nie atrymałasia pravieryć stan videa"
+  },
+  "goToLine": {
+    "required": "Nielha pakinuć pustym",
+    "range": "Uviadzicie radok ad 1 da {{count}}"
+  },
+  "lineSplitDeclined": {
+    "title": "Nie atrymałasia razrezać radok",
+    "tooShortForTempo": "Radok doŭžycca {{duration}} s. Kab jaho razrezać, treba {{required}} s: dzvie častki nie karaciej za {{minDuration}} s, z pramiežkam {{gap}} s",
+    "emptyHalf": "Razrez na samym krai radka: adna častka zastaniecca biez praciahłasci"
   }
 }

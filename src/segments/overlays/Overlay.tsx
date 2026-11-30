@@ -71,7 +71,7 @@ export default function Overlay({ title, onClose, children }: OverlayProps) {
     <OverlayRoot>
       <OverlayBackdrop onClick={onClose} />
       <OverlayInner>
-        <FocusTrap active onUnmount={editor.focus}>
+        <FocusTrap active onUnmount={() => editor.goToLine('last')}>
           <>
             <OverlayTitle level={3}>{title}</OverlayTitle>
             {children}

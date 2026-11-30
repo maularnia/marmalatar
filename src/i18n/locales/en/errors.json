@@ -179,5 +179,14 @@
   },
   "healthBeaconFailed": {
     "title": "Video health check failed"
+  },
+  "goToLine": {
+    "required": "Enter a line number",
+    "range": "Enter a line from 1 to {{count}}"
+  },
+  "lineSplitDeclined": {
+    "title": "Unable to split the line",
+    "tooShortForTempo": "The line lasts {{duration}} s. Splitting it takes {{required}} s: two parts of at least {{minDuration}} s each, {{gap}} s apart",
+    "emptyHalf": "The cut is at the very edge of the line: one part would have no duration"
   }
 }
