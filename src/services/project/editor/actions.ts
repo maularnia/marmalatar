@@ -261,7 +261,7 @@ export function goToLine(
   if (selectAll || !el.contains(document.activeElement)) {
     focusInput(el, column, selectAll, caretEntry);
   } else if (reveal) {
-    centerInView(el);
+    scrollIntoSight(el);
   }
   setFocusedLine(target);
   Service.dispatch(setFocusedColumn(column));
@@ -286,11 +286,39 @@ export async function openGoToLine(): Promise<void> {
   goToLine(foundIndex >= 0 ? foundIndex : lineNo - 1, { seek: true });
 }
 
-// The one way the table scrolls to a line: centred in the part of the table that's in sight. The
-// scroll container's scroll-padding-top keeps out the floating video block above the rows
-// (FloatingVideoBlock sets it to the block's height), so the centre is the rows' own.
-function centerInView(el: HTMLElement): void {
-  el.scrollIntoView({ block: 'center' });
+// The nearest ancestor that scrolls vertically: the table's scroll container
+function getScrollParent(el: HTMLElement): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+      return node;
+    }
+  }
+  return null;
+}
+
+// How far beyond the edge a line is brought when scrolled to: a share of the part of the table in
+// sight, so a few neighbouring lines show around it
+const REVEAL_MARGIN_RATIO = 0.1;
+
+// The one way the table scrolls to a line: only when it isn't wholly in sight, and then only as far
+// as it takes, plus a margin. The part of the table in sight is the scroll container's box below
+// its scroll-padding-top, which keeps out the floating video block above the rows
+// (FloatingVideoBlock sets it). A line above it lands that margin below its top, one below lands
+// that margin above its bottom; a line taller than it lands at its top. A line already in sight
+// stays where it is, so moving between lines on screen never moves the table.
+function scrollIntoSight(el: HTMLElement): void {
+  const container = getScrollParent(el);
+  if (!container) return;
+  const area = container.getBoundingClientRect();
+  const top = area.top + (parseFloat(getComputedStyle(container).scrollPaddingTop) || 0);
+  const bottom = area.bottom;
+  const margin = (bottom - top) * REVEAL_MARGIN_RATIO;
+  const rect = el.getBoundingClientRect();
+  let delta = 0;
+  if (rect.top < top || rect.height > bottom - top) delta = rect.top - top - margin;
+  else if (rect.bottom > bottom) delta = rect.bottom - bottom + margin;
+  if (delta !== 0) container.scrollBy({ top: delta, behavior: 'instant' });
 }
 
 // Moves DOM focus into a line's input: the caret at the end of a text column (or all of it
@@ -305,13 +333,13 @@ function focusInput(
     if (selectAll) selectAllContentEditable(el);
     else if (caretEntry) {
       // Scrolled first: the caret is placed from the text's on-screen position
-      centerInView(el);
+      scrollIntoSight(el);
       setCaretAtX(el, caretEntry.x, caretEntry.line);
     } else focusContentEditableToEnd(el);
   } else {
     el.focus();
   }
-  centerInView(el);
+  scrollIntoSight(el);
 }
 
 // A focus request for a line whose input isn't rendered yet (scrolled out of the virtualized list,

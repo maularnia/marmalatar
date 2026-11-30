@@ -164,9 +164,9 @@ export default function FloatingVideoBlock({
     return () => scrollContainer.removeEventListener('scroll', handleScroll);
   }, [scrollContainerRef, virtualizedListRef, isLargeScreen, isCollapsed]);
 
-  // The table scrolls to a line only through editor.goToLine, which centres it in the scroll
-  // container's view: the padding keeps this block out of that view, so a line is centred among
-  // the rows in sight rather than behind the block
+  // The table scrolls to a line only through editor.goToLine, which brings it into the scroll
+  // container's view below this padding: the padding keeps this block out of that view, so a line
+  // lands among the rows in sight rather than behind the block
   useEffect(() => {
     const scrollContainer = scrollContainerRef.current;
     const block = videoContainerRef.current;
