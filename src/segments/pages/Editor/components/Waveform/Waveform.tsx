@@ -19,7 +19,7 @@ import { useRenderCache } from '../../hooks/useRenderCache';
 import type { DragMode } from './types';
 import WaveformEntry from './WaveformEntry';
 import WaveformTile from './WaveformTile';
-import { throttle } from '@utils/throttle';
+import { useDebouncedCallback } from '@utils/useDebouncedCallback';
 import { getWaveformEntryFingerprint } from './useWaveformEntryFingerprint';
 
 type WaveformProps = {
@@ -195,31 +195,28 @@ export default function Waveform({
   const isInteractingRef = useRef(false);
   const viewTimeMsRef = useRef(0);
   // Only the video and audio elements, no store: the picture follows the drag
-  const frameSeekRef = useRef(
-    throttle((ms: number) => {
+  // Leading: the first move of a drag answers at once
+  const frameSeek = useDebouncedCallback(
+    (ms: number) => {
       const seconds = ms / 1000;
       const video = media.getVideoElement();
       const audio = media.getAudioElement();
       if (video) video.currentTime = seconds;
       if (audio) audio.currentTime = seconds;
-    }, 1000 / FRAME_SEEKS_PER_SECOND)
+    },
+    1000 / FRAME_SEEKS_PER_SECOND,
+    { leading: true }
   );
   // The store's time and active line, and this component's render (tiles and line blocks mounted
   // around the new position)
-  const storeSeekRef = useRef(
-    throttle((ms: number) => {
+  const storeSeek = useDebouncedCallback(
+    (ms: number) => {
       media.seekToMs(ms);
       setCurrentTimeMs(ms);
-    }, 1000 / STORE_UPDATES_PER_SECOND)
+    },
+    1000 / STORE_UPDATES_PER_SECOND,
+    { leading: true }
   );
-  useEffect(() => {
-    const frameSeek = frameSeekRef.current;
-    const storeSeek = storeSeekRef.current;
-    return () => {
-      frameSeek.cancel();
-      storeSeek.cancel();
-    };
-  }, []);
 
   const { getCached, setCached } = useRenderCache<TSubtitleLine, number, ReactElement>(
     translationLines,
@@ -376,16 +373,16 @@ export default function Waveform({
   function moveViewTo(ms: number) {
     viewTimeMsRef.current = ms;
     positionTimeline(ms);
-    frameSeekRef.current(ms);
-    storeSeekRef.current(ms);
+    frameSeek(ms);
+    storeSeek(ms);
   }
 
   // The final position lands in the player and the store at once, then the store leads again
   function endInteraction() {
     if (!isInteractingRef.current) return;
     // Whatever the throttles still hold is superseded by the one final seek below
-    frameSeekRef.current.cancel();
-    storeSeekRef.current.cancel();
+    frameSeek.cancel();
+    storeSeek.cancel();
     isInteractingRef.current = false;
     media.seekToMs(viewTimeMsRef.current);
     setCurrentTimeMs(viewTimeMsRef.current);

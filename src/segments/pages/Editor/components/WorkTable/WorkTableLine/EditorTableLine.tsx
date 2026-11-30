@@ -1,3 +1,4 @@
+import { useDebouncedCallback } from '@utils/useDebouncedCallback';
 import { useHeightObserver } from '@utils/useHeightObserver';
 import { useAppSelector, useAppSelectors } from '@store/hooks';
 import { media } from '@src/services/media';
@@ -92,6 +93,9 @@ type EditorTableLineProps = {
    * goes first). Preventing its default skips the row's handling */
   onKeyDown?: (column: TTextColumn, event: KeyboardEvent<HTMLDivElement>) => void;
 };
+
+// How often typed text is committed to the store while typing
+const TEXT_COMMIT_DELAY_MS = 300;
 
 // As wide as the project's longest line number needs (--line-number-width, set by the Editor page
 // for the whole table), so every row's text starts at the same place; the tag is centred in it
@@ -319,24 +323,21 @@ export default function EditorTableLine({
   const lineRef = useRef<HTMLDivElement>(null);
   const translatedInputRef = useRef<HTMLDivElement>(null);
   const sourceInputRef = useRef<HTMLDivElement>(null);
-  const lineTextChangeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sourceTextChangeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Typed text reaches the store (and its undo history) at most every TEXT_COMMIT_DELAY_MS, always
+  // the latest; a commit still waiting when the row unmounts is dropped
+  const commitSource = useDebouncedCallback(
+    (text: string) => onSourceTextChange(text),
+    TEXT_COMMIT_DELAY_MS
+  );
+  const commitOutput = useDebouncedCallback(
+    (text: string) => onOutputTextChange(text),
+    TEXT_COMMIT_DELAY_MS
+  );
 
   // The row reports its height whenever it changes, as it happens: typing that wraps or unwraps a
   // line of the source or output text, a character added or removed in the selector -- not only
   // once the edit reaches the store (debounced), so the table re-lays itself out at once
   useHeightObserver(lineRef, onMeasure, { once: isPreRender });
-
-  useEffect(() => {
-    return () => {
-      if (lineTextChangeTimeoutRef.current) {
-        clearTimeout(lineTextChangeTimeoutRef.current);
-      }
-      if (sourceTextChangeTimeoutRef.current) {
-        clearTimeout(sourceTextChangeTimeoutRef.current);
-      }
-    };
-  }, []);
 
   const reportSelection = (column: TTextColumn) => {
     const input = column === 'source' ? sourceInputRef.current : translatedInputRef.current;
@@ -432,10 +433,7 @@ export default function EditorTableLine({
             onPaste={handlePlainTextPaste}
             onInput={(text) => {
               if (isTranslationBusy) return;
-              if (sourceTextChangeTimeoutRef.current) {
-                clearTimeout(sourceTextChangeTimeoutRef.current);
-              }
-              sourceTextChangeTimeoutRef.current = setTimeout(() => onSourceTextChange(text), 300);
+              commitSource(text);
             }}
           />
         </NumberLineCell>
@@ -451,9 +449,7 @@ export default function EditorTableLine({
             value={selectedCharacters}
             disabled={isTranslationBusy || isCharacterDisabled}
             onChange={(value) => {
-              if (lineTextChangeTimeoutRef.current) {
-                clearTimeout(lineTextChangeTimeoutRef.current);
-              }
+              commitOutput.cancel();
               onCharacterChange(serializeCharacterList(value));
             }}
           />
@@ -493,10 +489,7 @@ export default function EditorTableLine({
               onPaste={handlePlainTextPaste}
               onInput={(text) => {
                 if (isTranslationBusy) return;
-                if (lineTextChangeTimeoutRef.current) {
-                  clearTimeout(lineTextChangeTimeoutRef.current);
-                }
-                lineTextChangeTimeoutRef.current = setTimeout(() => onOutputTextChange(text), 300);
+                commitOutput(text);
               }}
             />
           </LineCell>

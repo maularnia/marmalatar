@@ -1,3 +1,4 @@
+import { useDebouncedCallback } from '@utils/useDebouncedCallback';
 import { settings } from '@src/services/settings';
 import { ThemeColors } from '@src/theme/utils';
 import { TLanguage } from '@src/types';
@@ -149,9 +150,6 @@ export function TinyDivEditor({
 }: TTinyDivEditorProps) {
   const editableRef = useRef<HTMLDivElement>(null);
   const [activePanel, setActivePanel] = useState<TActivePanel | null>(null);
-  const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const focusCheckTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeMarkIdRef = useRef<string | null>(null);
   const [lastSentValue, setLastSentValue] = useState('');
 
@@ -220,14 +218,6 @@ export function TinyDivEditor({
     [forwardedRef]
   );
 
-  useEffect(() => {
-    return () => {
-      if (debounceTimeoutRef.current) clearTimeout(debounceTimeoutRef.current);
-      if (showTimeoutRef.current) clearTimeout(showTimeoutRef.current);
-      if (focusCheckTimeoutRef.current) clearTimeout(focusCheckTimeoutRef.current);
-    };
-  }, []);
-
   // The contentEditable's native undo manager must never run: the app's history
   // (EditorKeystrokeProvider's ctrl+z / ctrl+shift+z) owns undo, and the native one would rewrite
   // the DOM behind its back. It's blocked at `beforeinput`, which fires for every way the native
@@ -286,26 +276,91 @@ export function TinyDivEditor({
     if (lastSentValue === value) return;
 
     cancel();
-    if (debounceTimeoutRef.current) clearTimeout(debounceTimeoutRef.current);
+    sendTyped.cancel();
     // Marks already computed for exactly this text (e.g. undo back to it) are kept
     renderText(el, value, getMarksFor(value));
     if (document.activeElement === el) void check(value);
     // eslint-disable-next-line @eslint-react/exhaustive-deps -- lastSentValue only tells an echo from a real change; it must not re-run this
   }, [value, check, cancel, getMarksFor]);
 
+  // Typed text, once it settles: checked, then handed to onInput. At most every
+  // SPELLCHECK_DEBOUNCE_MS, always with the latest text. The div may have been blurred meanwhile --
+  // the typed text must still propagate via `onInput` regardless (that's data, not spellcheck), but
+  // the dictionary check itself only runs if this div is still the one currently focused.
+  const sendTyped = useDebouncedCallback((text: string) => {
+    const settled =
+      document.activeElement === editableRef.current ? check(text) : Promise.resolve(true);
+    void settled.then((applied) => {
+      setLastSentValue(text);
+      if (applied) onInput?.(text);
+    });
+  }, SPELLCHECK_DEBOUNCE_MS);
+
+  // Lazily checks a div once it's actually focused -- `check` itself skips the work if the text was
+  // already checked, so this can call it unconditionally. Only once focus has stayed for
+  // FOCUS_SPELLCHECK_DELAY_MS, and with the text it has then: a div focused in passing is never
+  // checked (blur drops the wait).
+  const checkFocused = useDebouncedCallback((el: HTMLDivElement) => {
+    if (document.activeElement !== el) return;
+    void check(contentEditableHtmlToText(el.innerHTML));
+  }, FOCUS_SPELLCHECK_DELAY_MS);
+
+  // The suggestions panel for the mark the caret settled on, SUGGESTIONS_SHOW_DELAY_MS after it got
+  // there; moving off the mark cancels it (see the caret tracking below)
+  const showSuggestions = useDebouncedCallback((mark: SpellCheckMark) => {
+    const id = mark.id;
+    // The panel's position, from the mark as it is in the DOM right now (it's replaced on
+    // every re-check), or null once the caret has left it or it's gone
+    const getPosition = () =>
+      activeMarkIdRef.current === id ? getMarkPosition(editableRef.current, mark.id) : null;
+
+    const loadingPosition = getPosition();
+    if (!loadingPosition) return;
+    setActivePanel({
+      mark,
+      status: TSuggestionsStatus.LOADING,
+      suggestions: [],
+      ...loadingPosition,
+    });
+
+    // Suggestions take up to seconds per word, so they're only computed for the word the caret
+    // has settled on. A superseded request (null) or a failure closes the panel -- the mark
+    // itself is still valid.
+    void suggest(mark.word)
+      .then((suggestions) => {
+        if (activeMarkIdRef.current !== id) return;
+        const position = getPosition();
+        if (!suggestions || !position) {
+          setActivePanel(null);
+          return;
+        }
+        // Hunspell lists its best guess first; the panel usually opens above the word, so the list is
+        // reversed to put that guess last, right next to the word
+        setActivePanel({
+          mark,
+          status: suggestions.length ? TSuggestionsStatus.READY : TSuggestionsStatus.EMPTY,
+          suggestions: [...suggestions].reverse(),
+          ...position,
+        });
+      })
+      .catch(() => {
+        if (activeMarkIdRef.current === id) setActivePanel(null);
+      });
+  }, SUGGESTIONS_SHOW_DELAY_MS);
+
   // Hides the panel. By default also clears `activeMarkIdRef`, so the caret re-entering the same
   // mark later is treated as a fresh "enter" and reopens it. Passing `keepSuppressed: true` (used
   // only by Escape) leaves the ref pointing at the current mark instead, so the panel stays
   // suppressed for as long as the caret remains inside that same mark -- it only reopens once the
   // caret actually leaves and re-enters it, or the field gets re-spellchecked.
-  const closeSuggestions = useCallback((options?: { keepSuppressed?: boolean }) => {
-    if (!options?.keepSuppressed) activeMarkIdRef.current = null;
-    if (showTimeoutRef.current) {
-      clearTimeout(showTimeoutRef.current);
-      showTimeoutRef.current = null;
-    }
-    setActivePanel(null);
-  }, []);
+  const closeSuggestions = useCallback(
+    (options?: { keepSuppressed?: boolean }) => {
+      if (!options?.keepSuppressed) activeMarkIdRef.current = null;
+      showSuggestions.cancel();
+      setActivePanel(null);
+    },
+    [showSuggestions]
+  );
 
   const handleInput = (event: ReactInputEvent<HTMLDivElement>) => {
     const text = contentEditableHtmlToText(event.currentTarget.innerHTML);
@@ -314,36 +369,17 @@ export function TinyDivEditor({
     // Every keystroke cancels whatever check is in flight and pushes the debounce back out, so a
     // stale dictionary request never resolves after (and overwrites) a newer one.
     cancel();
-    if (debounceTimeoutRef.current) clearTimeout(debounceTimeoutRef.current);
-    // Typing checks the text itself, once it settles
-    if (focusCheckTimeoutRef.current) clearTimeout(focusCheckTimeoutRef.current);
-    debounceTimeoutRef.current = setTimeout(() => {
-      // The div may have been blurred during the debounce window -- the typed text must still
-      // propagate via `onInput` regardless (that's data, not spellcheck), but the dictionary check
-      // itself only runs if this div is still the one currently focused.
-      const settled =
-        document.activeElement === editableRef.current ? check(text) : Promise.resolve(true);
-      void settled.then((applied) => {
-        setLastSentValue(text);
-        if (applied) onInput?.(text);
-      });
-    }, SPELLCHECK_DEBOUNCE_MS);
+    // Typing checks the text itself (sendTyped)
+    checkFocused.cancel();
+    sendTyped(text);
   };
 
-  // Lazily checks a div once it's actually focused -- `check` itself skips the work if the text was
-  // already checked, so this can call it unconditionally. Only once focus has stayed for
-  // FOCUS_SPELLCHECK_DELAY_MS, and with the text it has then: a div focused in passing is never
-  // checked (blur drops the wait).
+  // A focused div is checked once focus stays (checkFocused)
   const handleFocus = (event: FocusEvent<HTMLDivElement>) => {
-    const el = event.currentTarget;
     cancel();
-    if (debounceTimeoutRef.current) clearTimeout(debounceTimeoutRef.current);
-    if (focusCheckTimeoutRef.current) clearTimeout(focusCheckTimeoutRef.current);
-    focusCheckTimeoutRef.current = setTimeout(() => {
-      focusCheckTimeoutRef.current = null;
-      if (document.activeElement !== el) return;
-      void check(contentEditableHtmlToText(el.innerHTML));
-    }, FOCUS_SPELLCHECK_DELAY_MS);
+    sendTyped.cancel();
+    checkFocused.cancel();
+    checkFocused(event.currentTarget);
     rest.onFocus?.(event);
   };
 
@@ -365,55 +401,16 @@ export function TinyDivEditor({
       if (id === activeMarkIdRef.current) return;
 
       activeMarkIdRef.current = id;
-      if (showTimeoutRef.current) clearTimeout(showTimeoutRef.current);
+      showSuggestions.cancel();
       setActivePanel(null);
       if (!mark) return;
-
-      showTimeoutRef.current = setTimeout(() => {
-        // The panel's position, from the mark as it is in the DOM right now (it's replaced on
-        // every re-check), or null once the caret has left it or it's gone
-        const getPosition = () =>
-          activeMarkIdRef.current === id ? getMarkPosition(editableRef.current, mark.id) : null;
-
-        const loadingPosition = getPosition();
-        if (!loadingPosition) return;
-        setActivePanel({
-          mark,
-          status: TSuggestionsStatus.LOADING,
-          suggestions: [],
-          ...loadingPosition,
-        });
-
-        // Suggestions take up to seconds per word, so they're only computed for the word the caret
-        // has settled on. A superseded request (null) or a failure closes the panel -- the mark
-        // itself is still valid.
-        void suggest(mark.word)
-          .then((suggestions) => {
-            if (activeMarkIdRef.current !== id) return;
-            const position = getPosition();
-            if (!suggestions || !position) {
-              setActivePanel(null);
-              return;
-            }
-            // Hunspell lists its best guess first; the panel usually opens above the word, so the list is
-            // reversed to put that guess last, right next to the word
-            setActivePanel({
-              mark,
-              status: suggestions.length ? TSuggestionsStatus.READY : TSuggestionsStatus.EMPTY,
-              suggestions: [...suggestions].reverse(),
-              ...position,
-            });
-          })
-          .catch(() => {
-            if (activeMarkIdRef.current === id) setActivePanel(null);
-          });
-      }, SUGGESTIONS_SHOW_DELAY_MS);
+      showSuggestions(mark);
     };
 
     checkCaretPosition();
     document.addEventListener('selectionchange', checkCaretPosition);
     return () => document.removeEventListener('selectionchange', checkCaretPosition);
-  }, [marks, suggest]);
+  }, [marks, showSuggestions]);
 
   // The panel is fixed to the viewport, so it follows its word when anything around it scrolls
   // (the editor's list, the page). Capture phase: scroll events don't bubble.
@@ -439,7 +436,7 @@ export function TinyDivEditor({
 
       closeSuggestions();
       cancel();
-      if (debounceTimeoutRef.current) clearTimeout(debounceTimeoutRef.current);
+      sendTyped.cancel();
 
       const el = editableRef.current;
       if (el) {
@@ -452,7 +449,7 @@ export function TinyDivEditor({
         if (applied) onInput?.(newText);
       });
     },
-    [value, closeSuggestions, cancel, check, onInput]
+    [value, closeSuggestions, cancel, sendTyped, check, onInput]
   );
 
   // Which custom mark the caret is in, followed on every caret move. Only while the editable has
@@ -523,7 +520,7 @@ export function TinyDivEditor({
         $activeCustomMarkCss={activeCustomMarkCss}
         onFocus={handleFocus}
         onBlur={(event) => {
-          if (focusCheckTimeoutRef.current) clearTimeout(focusCheckTimeoutRef.current);
+          checkFocused.cancel();
           closeSuggestions();
           rest.onBlur?.(event);
         }}

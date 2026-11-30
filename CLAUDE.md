@@ -187,6 +187,7 @@ Dialogs:
 - Avoid default exports. Always use named exports.
 - Types not used anywhere else should not be exported. After introducing changes, check if all the exported types are used somewhere outside the file and remove export if they are not.
 - Comments explain why, especially timing, focus and event-order constraints. Keep them when moving code
+- Debounced or throttled view callbacks use `useDebouncedCallback(fn, delayMs, { leading, onUnmount })` (`src/utils/useDebouncedCallback.ts`), never hand-rolled `setTimeout` refs: the function runs at most once per `delayMs`, always with the latest call's arguments; trailing by default (the first call waits `delayMs`), `leading` runs a call at once when `delayMs` has passed since the last run; it cancels on unmount unless `onUnmount: 'flush'`. Plain one-off delays (an overlay shown after a while) aren't debounces and keep their own timer
 
 ## Commit messages
 
