@@ -1,3 +1,5 @@
+import type { TProjectPosition } from '@bridge/definitions/projectState';
+import { getCaretOffset, setCaretOffset } from '@ui-toolkit/TinyDivEditor/caret';
 import { getNeighbourBounds } from '@utils/lineTiming';
 import { toast } from '@src/services/toast';
 import {
@@ -41,6 +43,7 @@ import {
 import { TCleanupFormValues } from './dialogs/cleanup/CleanupDialog';
 import { confirmCleanup } from './dialogs/cleanup/cleanupConfirmation';
 import { askForLineNumber } from './dialogs/goToLine/goToLineConfirmation';
+import { showTablePreRender } from './dialogs/preRenderingTable/preRenderingTableInfo';
 import { confirmCopyAllSourceToOutput } from './dialogs/copyAllSourceToOutput/copyAllSourceToOutputConfirmation';
 import { confirmCopyOverride } from './dialogs/copyOverride/copyOverrideConfirmation';
 import type { TInputColumn, TSubtitleLine } from '@src/types';
@@ -73,6 +76,8 @@ import {
   selectFrozenLineNumbers,
   selectIsEditMode,
   selectIsTableLocked,
+  selectTableMeasure,
+  setTableMeasure,
   selectLines,
   setEditorMode,
   setFocusedColumn,
@@ -108,6 +113,63 @@ const lines = (): TSubtitleLine[] => Service.select(selectLines);
 type TBulkJobState = { ai: { currentBulkJob: { running: boolean } | null } };
 const isBulkTranslationRunning = (): boolean =>
   Service.select((state: TBulkJobState) => Boolean(state.ai.currentBulkJob?.running));
+
+// ── Table pre-render ─────────────────────────────────────────────────────────
+
+// Settles the running pre-render's promise (startTablePreRender), once the Editor page reports it
+// done
+let resolvePreRender: (() => void) | null = null;
+
+// Asks the Editor page's table to measure every row (its VirtualizedList's measuring pass starts
+// once the status leaves `idle`), locking the editor meanwhile. Resolves once it's done.
+function startTablePreRender(): Promise<void> {
+  if (lines().length === 0) {
+    Service.dispatch(setTableMeasure({ status: 'preRendered', measured: 0, total: 0 }));
+    return Promise.resolve();
+  }
+  // The video stays stopped while the editor is locked (playFocusedLine refuses until then)
+  media.pause();
+  resolvePreRender?.();
+  return new Promise((resolve) => {
+    resolvePreRender = resolve;
+    Service.dispatch(
+      setTableMeasure({ status: 'preRendering', measured: 0, total: lines().length })
+    );
+  });
+}
+
+/** Pre-renders the table -- every row measured once, so positions are exact everywhere -- behind
+ * the info window with its progress. The project service runs it as a project opens, after the
+ * table's first render, and goes to the line only once it resolves. */
+export function preRenderTable(): Promise<void> {
+  return showTablePreRender(startTablePreRender());
+}
+
+/** The Editor page's table reports the pre-render's progress */
+export function reportTablePreRenderProgress(measured: number, total: number): void {
+  if (Service.select(selectTableMeasure).status !== 'preRendering') return;
+  Service.dispatch(setTableMeasure({ status: 'preRendering', measured, total }));
+}
+
+/** The Editor page's table reports the pre-render done -- also when it unmounts mid-way (the
+ * project closed or switched), so whatever awaits it never hangs */
+export function reportTablePreRendered(): void {
+  const measure = Service.select(selectTableMeasure);
+  if (measure.status === 'preRendering') {
+    Service.dispatch(setTableMeasure({ ...measure, status: 'preRendered' }));
+  }
+  const resolve = resolvePreRender;
+  resolvePreRender = null;
+  resolve?.();
+}
+
+/** The project's opening is over -- pre-rendered, and the editor went to its line: the table shows
+ * sharp (it's blurred until then) */
+export function markTableReady(): void {
+  const measure = Service.select(selectTableMeasure);
+  if (measure.status === 'ready') return;
+  Service.dispatch(setTableMeasure({ ...measure, status: 'ready' }));
+}
 
 // ── Line inputs ──────────────────────────────────────────────────────────────
 
@@ -174,6 +236,26 @@ let splitCursor: number | null = null;
 
 export function setSplitCursor(offset: number | null): void {
   splitCursor = offset;
+  if (offset !== null) caretMoveListeners.forEach((listener) => listener());
+}
+
+// Told whenever the focused line's caret moves (setSplitCursor): the project service saves the
+// editing position then (positionMemory.ts), and can't be imported from here
+const caretMoveListeners = new Set<() => void>();
+
+export function onCaretMove(listener: () => void): () => void {
+  caretMoveListeners.add(listener);
+  return () => caretMoveListeners.delete(listener);
+}
+
+/** The focused line's caret offset in its text: read from its input while that has the caret,
+ * otherwise the last one it recorded. Null when unknown (the character column, nothing focused). */
+export function getCaretPosition(): number | null {
+  const lineIndex = Service.select(selectFocusedLineIndex);
+  const column = Service.select(selectFocusedColumn);
+  if (lineIndex === null || (column !== 'source' && column !== 'output')) return null;
+  const el = getLineInput(lineIndex, column);
+  return (el && getCaretOffset(el)) ?? splitCursor;
 }
 
 // An offset is only meaningful for the project that recorded it: against the next project's
@@ -184,6 +266,47 @@ export function clearSplitCursor(): void {
 }
 
 // ── Focus and navigation ─────────────────────────────────────────────────────
+
+// The opened project's last editing position on this device (ProjectState's `position`), set by
+// the project service as it opens one, for goToLine('restore'). Used once.
+let savedPosition: TProjectPosition | null = null;
+
+export function setSavedPosition(position: TProjectPosition | null): void {
+  savedPosition = position;
+}
+
+// The line, column and caret goToLine('restore') puts back, kept until focus has really landed
+// there: right after a project opens its rows are inert behind the table's build overlay, so the
+// first focus fails, and the one made when the overlay lifts (goToLine('last')) must still go to
+// that column and place that caret. Any goToLine elsewhere, or another project, drops it.
+let restoring: { lineIndex: number; column: TInputColumn; offset: number | null } | null = null;
+
+/** Whether goToLine('restore') is still placing the saved position: the position memory doesn't
+ * save meanwhile, or the open's own focus moves would overwrite what's being restored */
+export function isRestoringPosition(): boolean {
+  return restoring !== null;
+}
+
+// The saved position's line and column in the current lines: its index if that line still has its
+// number, otherwise the line with that number, otherwise the index clamped to the last line. The
+// column the mode doesn't show (output in edit mode) becomes the one it edits.
+function resolveSavedPosition(
+  position: TProjectPosition
+): { lineIndex: number; column: TInputColumn } | null {
+  const current = lines();
+  if (current.length === 0) return null;
+  const byNumber = current.findIndex((line) => line.line_no === position.lineNo);
+  const lineIndex =
+    current[position.lineIndex]?.line_no === position.lineNo
+      ? position.lineIndex
+      : byNumber >= 0
+        ? byNumber
+        : Math.min(position.lineIndex, current.length - 1);
+  const isEditMode = Service.select(selectIsEditMode);
+  const column: TInputColumn =
+    isEditMode && position.column === 'output' ? 'source' : position.column;
+  return { lineIndex, column };
+}
 
 function setFocusedLine(lineIndex: number | null): void {
   Service.dispatch(setFocusedLineIndex(lineIndex));
@@ -214,24 +337,41 @@ type TGoToLineOptions = {
  * becomes focused, which pins it, and its input takes focus as soon as it mounts.
  * - a line index: that line. Returns whether its input exists (is rendered)
  * - `'last'`: wherever the user last was, falling back to the first line when nothing was focused
- *   yet (an overlay just closed, a project just opened). Returns false when there are no lines
+ *   yet (an overlay just closed). Returns false when there are no lines
+ * - `'restore'`: the opened project's saved position (setSavedPosition): its line, column and
+ *   caret, found again if lines moved; `'last'` without one (a project never edited here)
  * - `null`: only clears the focused column (the focus left the line's inputs), keeping the line */
 export function goToLine(target: null): void;
-export function goToLine(target: number | 'last', options?: TGoToLineOptions): boolean;
+export function goToLine(target: number | 'last' | 'restore', options?: TGoToLineOptions): boolean;
 export function goToLine(
-  target: number | 'last' | null,
+  target: number | 'last' | 'restore' | null,
   options: TGoToLineOptions = {}
 ): boolean | void {
   if (target === null) {
     Service.dispatch(setFocusedColumn(null));
     return;
   }
+  if (target === 'restore') {
+    const position = savedPosition;
+    savedPosition = null;
+    const resolved = position && resolveSavedPosition(position);
+    if (!position || !resolved) return goToLine('last', options);
+    restoring = {
+      ...resolved,
+      offset: resolved.column === 'character' ? null : position.caretOffset,
+    };
+    return goToLine(resolved.lineIndex, { ...options, column: resolved.column });
+  }
   if (target === 'last') {
     const focusedLineIndex = Service.select(selectFocusedLineIndex);
     // The remembered line, in its column, even when it isn't rendered (it's pinned, or waits for the
     // table): only a line that's gone falls back to the first
     if (focusedLineIndex !== null && lines()[focusedLineIndex]) {
-      const column = options.column ?? Service.select(selectFocusedColumn) ?? undefined;
+      // A line still being restored hasn't had its column focused yet: the restored one
+      const restoringColumn =
+        restoring?.lineIndex === focusedLineIndex ? restoring.column : undefined;
+      const column =
+        options.column ?? Service.select(selectFocusedColumn) ?? restoringColumn ?? undefined;
       return goToLine(focusedLineIndex, { ...options, column });
     }
     if (lines().length === 0) return false;
@@ -245,6 +385,10 @@ export function goToLine(
     reveal = false,
   } = options;
   if (!lines()[target]) return false;
+  // A position being restored belongs to its own line and column only
+  if (restoring && (restoring.lineIndex !== target || restoring.column !== column)) {
+    restoring = null;
+  }
   const el = getLineInput(target, column);
   if (seek) media.seekToLine(target);
   if (!el) {
@@ -332,14 +476,26 @@ function focusInput(
   caretEntry?: TCaretEntry
 ): void {
   if (column === 'output' || column === 'source') {
+    const restored =
+      restoring?.column === column && getLineInput(restoring.lineIndex, column) === el
+        ? restoring
+        : null;
     if (selectAll) selectAllContentEditable(el);
     else if (caretEntry) {
       // Scrolled first: the caret is placed from the text's on-screen position
       scrollIntoSight(el);
       setCaretAtX(el, caretEntry.x, caretEntry.line);
+    } else if (restored?.offset != null) {
+      el.focus();
+      setCaretOffset(el, restored.offset);
     } else focusContentEditableToEnd(el);
   } else {
     el.focus();
+  }
+  // The restored position is in place once focus really landed there: an inert row (the table
+  // still being built) refused it, and the next focus there tries again
+  if (restoring && getLineInput(restoring.lineIndex, restoring.column) === el) {
+    if (document.activeElement === el) restoring = null;
   }
   scrollIntoSight(el);
 }
@@ -385,6 +541,8 @@ function resolvePendingFocus(lineIndex: number, column: TInputColumn): void {
  * open project changes, alongside clearSplitCursor: a request is only meaningful for its project. */
 export function clearPendingFocus(): void {
   pendingFocus = null;
+  savedPosition = null;
+  restoring = null;
 }
 
 // Several operations (split/merge/insert/remove line, undo/redo) dispatch a change that bumps the

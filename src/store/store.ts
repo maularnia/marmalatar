@@ -1,7 +1,7 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { Service } from '@src/services/Service';
 import { rootReducer } from './root';
-import { projectAutosaveMiddleware } from '@src/services/project';
+import { projectAutosaveMiddleware, projectPositionMemoryMiddleware } from '@src/services/project';
 import { settingsPersistMiddleware } from '@src/services/settings';
 
 export const store = configureStore({
@@ -9,6 +9,7 @@ export const store = configureStore({
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware().prepend(
       projectAutosaveMiddleware.middleware,
+      projectPositionMemoryMiddleware.middleware,
       settingsPersistMiddleware.middleware
     ),
 });

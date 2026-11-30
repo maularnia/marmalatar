@@ -32,7 +32,14 @@ import { toErrorMessage } from '@src/utils/toErrorMessage';
 import { Service } from '@src/services/Service';
 import { glossaries } from '@src/services/glossary';
 import { folder } from '@src/services/folder';
-import { clearPendingFocus, clearSplitCursor, goToLine } from './editor/actions';
+import {
+  clearPendingFocus,
+  clearSplitCursor,
+  goToLine,
+  markTableReady,
+  preRenderTable,
+  setSavedPosition,
+} from './editor/actions';
 import {
   clearFileData,
   resetEditorMemoryState,
@@ -152,8 +159,8 @@ async function deleteProjectOnDisk(projectId: string): Promise<void> {
   await IPC.projects.delete(projectId);
 }
 
-// The preferences the store holds
-export function buildProjectEditorStateSaveData(): TProjectStatePrefs {
+// The preferences the store holds. The editing position is saved on its own (positionMemory.ts)
+export function buildProjectEditorStateSaveData(): Omit<TProjectStatePrefs, 'position'> {
   return {
     editorMode: Service.select(selectEditorMode),
     isVideoCollapsed: Service.select(selectIsVideoCollapsed),
@@ -315,6 +322,8 @@ async function loadProjectFromDisk(project: TProjectEntry): Promise<void> {
   }
   Service.dispatch(setEditorMode(editorState.editorMode));
   Service.dispatch(setVideoCollapsed(editorState.isVideoCollapsed));
+  // Where the user was in it on this device, for the editor to go back to once it's open
+  setSavedPosition(editorState.position);
 
   Service.dispatch(setCurrentProjectFilePath(project.filePath));
 }
@@ -339,11 +348,19 @@ async function applyLoadedProject(
 
   toast.push(makeProjectLoadedMessage());
   navigate('/workspace');
-  // Part of opening: the editor takes focus (the first line, the open project's focus memory was
-  // just reset), wherever it was -- the menu item that opened it loses it. A row that isn't rendered
-  // yet is focused as soon as its input appears.
-  goToLine('last');
+  // The table renders its rows first, then every row is measured behind the info window: only
+  // then is every position exact, and the editor takes focus where the user last was in this
+  // project (its saved position), or its first line -- wherever focus was, the menu item that
+  // opened it loses it
+  await renderTableFirst();
+  await preRenderTable();
+  goToLine('restore');
+  markTableReady();
 }
+
+// Two frames: one for the page to render the table's rows, one for them to be painted
+const renderTableFirst = (): Promise<void> =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
 // Prompts the user to pick another video (used whenever the saved one can't be used) and either
 // continues without video or opens with the new pick, which the flow already validated and
@@ -563,8 +580,11 @@ export async function createProject(params: TCreateProjectParams): Promise<void>
       createProjectFromLines(params)
     );
     navigate('/workspace');
-    // Same as opening: the new project's first line takes focus
+    // Same as opening: the table is pre-rendered, then the new project's first line takes focus
+    await renderTableFirst();
+    await preRenderTable();
     goToLine('last');
+    markTableReady();
   } catch (error) {
     toast.push(
       makeProjectCreationAbortedMessage(error instanceof Error ? error.message : undefined)

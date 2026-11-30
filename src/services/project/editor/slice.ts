@@ -11,7 +11,15 @@ import { selectProjectTempo } from '../slice';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type TTableMeasure = { measured: number; total: number };
+// The table's pre-render (editor.preRenderTable): `idle` until it's asked for (the table renders
+// its rows first), `preRendering` while every row is measured -- `measured` of `total`, behind an
+// info window, the editor locked -- then `preRendered`, and `ready` once the project's opening is
+// over (the editor went to its line, markTableReady in its actions). The table stays blurred until then.
+type TTableMeasure = {
+  status: 'idle' | 'preRendering' | 'preRendered' | 'ready';
+  measured: number;
+  total: number;
+};
 
 type EditorSliceState = {
   // Editor UI memory (not persisted)
@@ -29,9 +37,8 @@ type EditorSliceState = {
   frozenLineNumbers: number[];
   // Device preferences, persisted per project (see project/autosave.ts)
   isVideoCollapsed: boolean;
-  // The table's measuring pass after a project opens, while it runs (null otherwise): its progress.
-  // It locks the editor behind the table's overlay meanwhile (see the Editor page)
-  tableMeasure: TTableMeasure | null;
+  // The table's pre-render after a project opens, and its progress
+  tableMeasure: TTableMeasure;
   mode: TEditorMode;
   // Find & Replace: the search shown in place of the table's lines (not persisted)
   search: TSearchState;
@@ -192,7 +199,7 @@ const initialState: EditorSliceState = {
   characterPool: [],
   frozenLineNumbers: [],
   isVideoCollapsed: false,
-  tableMeasure: null,
+  tableMeasure: { status: 'idle', measured: 0, total: 0 },
   mode: 'translate',
   search: searchInitialState,
 };
@@ -229,6 +236,7 @@ const editorSlice = createSlice({
       // Drop any stale render cache
       state.renderEpoch += 1;
       state.textSelection = initialState.textSelection;
+      state.tableMeasure = initialState.tableMeasure;
     },
 
     // Translation
@@ -668,7 +676,7 @@ const editorSlice = createSlice({
     setVideoCollapsed(state, action: PayloadAction<boolean>) {
       state.isVideoCollapsed = action.payload;
     },
-    setTableMeasure(state, action: PayloadAction<TTableMeasure | null>) {
+    setTableMeasure(state, action: PayloadAction<TTableMeasure>) {
       state.tableMeasure = action.payload;
     },
     setEditorMode(state, action: PayloadAction<TEditorMode>) {
@@ -713,7 +721,7 @@ const editorSlice = createSlice({
     // Video UI
     selectIsVideoCollapsed: (state) => state.isVideoCollapsed,
     selectTableMeasure: (state) => state.tableMeasure,
-    selectIsTableLocked: (state) => state.tableMeasure !== null,
+    selectIsTableLocked: (state) => state.tableMeasure.status === 'preRendering',
     selectEditorMode: (state) => state.mode,
     selectIsEditMode: (state) => state.mode === 'edit',
     selectFrozenLineNumbers: (state) => state.frozenLineNumbers,

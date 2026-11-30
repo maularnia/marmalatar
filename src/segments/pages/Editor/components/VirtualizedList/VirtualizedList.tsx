@@ -77,11 +77,18 @@ type VirtualizedListProps<T extends VirtualizedItem> = {
   children?: ReactNode;
 };
 
-// A measuring batch's time budget: batches grow while they cost well under it (one frame is ~16 ms,
-// and the page keeps animating between batches), and shrink when one goes over
-const MEASURE_BUDGET_MS = 10;
+// A measuring batch's time budget: batches grow while they cost well under it, and shrink when one
+// goes over. The pre-render runs behind its info window, so the page may drop to
+// MEASURE_FRAMES_PER_SECOND meanwhile, for fewer, larger batches
+const MEASURE_FRAMES_PER_SECOND = 12;
+const MEASURE_BUDGET_MS = 1000 / MEASURE_FRAMES_PER_SECOND;
 const MIN_MEASURE_BATCH = 3;
 const MAX_MEASURE_BATCH = 200;
+// How long a batch may take to report every height before its missing items are given up on (an
+// item that never reports -- laid out under a hidden ancestor, a render that failed): they take the
+// row height estimate, and get their real height when they render on screen. One such item can't
+// stall the pass forever.
+const MEASURE_BATCH_TIMEOUT_MS = 2000;
 
 const Container = styled.div`
   position: relative;
@@ -171,16 +178,34 @@ export default function VirtualizedList<T extends VirtualizedItem>({
   // and the one layout its rows' height reads share
   const batchSizeRef = useRef(MIN_MEASURE_BATCH);
   const batchStartedAtRef = useRef(0);
+  const batchTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const changeMeasuringKeys = (keys: Array<string | number>) => {
     if (measuringKeysRef.current.join('|') === keys.join('|')) return;
     measuringKeysRef.current = keys;
     cancelAnimationFrame(measureFrameRef.current);
+    clearTimeout(batchTimeoutRef.current);
     measureFrameRef.current = requestAnimationFrame(() => {
       batchStartedAtRef.current = performance.now();
       setMeasuringKeys(keys);
     });
+    if (keys.length === 0) return;
+    batchTimeoutRef.current = setTimeout(() => {
+      if (measuringKeysRef.current !== keys) return;
+      keys.forEach((key) => {
+        if (!itemHeightsRef.current.has(key) && !pendingHeightsRef.current.has(key)) {
+          pendingHeightsRef.current.set(key, rowHeightEstimateRef.current);
+        }
+      });
+      advanceMeasureRef.current();
+    }, MEASURE_BATCH_TIMEOUT_MS);
   };
-  useEffect(() => () => cancelAnimationFrame(measureFrameRef.current), []);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(measureFrameRef.current);
+      clearTimeout(batchTimeoutRef.current);
+    },
+    []
+  );
   const isMeasuringRef = useRef(false);
   const measureProgressRef = useRef(-1);
   const itemsRef = useRef(items);
@@ -242,6 +267,10 @@ export default function VirtualizedList<T extends VirtualizedItem>({
         });
         pendingHeightsRef.current.clear();
         recalculateRef.current();
+        callbacks.onInitMeasureComplete?.();
+      } else {
+        // Nothing to measure: a pass asked for (measureOnInit turned on) still ends, so whatever
+        // waits for it doesn't wait forever
         callbacks.onInitMeasureComplete?.();
       }
       return;
