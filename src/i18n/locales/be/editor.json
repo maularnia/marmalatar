@@ -43,5 +43,5 @@
     "enterToReplace": "Націсніце <key>Enter</key>, каб замяніць\nна «<text>{{text}}</text>»",
     "enterToGoToLine": "Націсніце <key>Enter</key>, каб перайсці да радка\nі закрыць пошук"
   },
-  "buildingTable": "Будуецца табліца субтытраў"
+  "buildingTable": "Табліца будуецца..."
 }
