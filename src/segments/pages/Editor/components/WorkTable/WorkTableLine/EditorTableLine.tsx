@@ -92,6 +92,11 @@ type EditorTableLineProps = {
   /** A keydown in a text input, ahead of the row's own handling (a highlight's `onMarkKeyDown`
    * goes first). Preventing its default skips the row's handling */
   onKeyDown?: (column: TTextColumn, event: KeyboardEvent<HTMLDivElement>) => void;
+  /** The text can't be edited, but stays focusable (Find & Replace's search mode lists results to
+   * pick from): no caret to walk through it, so Up/Down always move to the previous/next row */
+  isTextReadOnly?: boolean;
+  /** A text input was clicked (after it took focus) */
+  onTextClick?: (column: TTextColumn) => void;
 };
 
 // How often typed text is committed to the store while typing
@@ -272,6 +277,8 @@ export default function EditorTableLine({
   onMarkKeyDown,
   onKeyDown,
   markTooltip,
+  isTextReadOnly = false,
+  onTextClick,
 }: EditorTableLineProps) {
   const { t } = useTranslation('editor');
   // The register effect below reads it through a ref: it must not re-run for a new controller
@@ -360,7 +367,7 @@ export default function EditorTableLine({
       return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     const direction = event.key === 'ArrowUp' ? 'up' : 'down';
-    if (!isCaretOnEdgeLine(event.currentTarget, direction)) return;
+    if (!isTextReadOnly && !isCaretOnEdgeLine(event.currentTarget, direction)) return;
     if (controller.navigateFromEdge(direction)) event.preventDefault();
   };
 
@@ -417,7 +424,8 @@ export default function EditorTableLine({
             customMarks={sourceMarks}
             onTagKeyDown={onMarkKeyDown && ((event, mark) => onMarkKeyDown('source', event, mark))}
             tagTooltip={markTooltip && ((mark) => markTooltip('source', mark))}
-            contentEditable={!isTranslationBusy}
+            contentEditable={!isTranslationBusy && !isTextReadOnly}
+            tabIndex={isTextReadOnly ? 0 : undefined}
             suppressContentEditableWarning
             data-role="source-input"
             data-line-no={lineNo}
@@ -425,7 +433,10 @@ export default function EditorTableLine({
               onFocus();
               controller.onInputFocus('source');
             }}
-            onClick={() => reportSelection('source')}
+            onClick={() => {
+              reportSelection('source');
+              onTextClick?.('source');
+            }}
             onSelect={() => reportSelection('source')}
             onKeyDown={(event) => handleTextKeyDown('source', event)}
             onKeyUp={() => reportSelection('source')}
@@ -474,7 +485,8 @@ export default function EditorTableLine({
                 onMarkKeyDown && ((event, mark) => onMarkKeyDown('output', event, mark))
               }
               tagTooltip={markTooltip && ((mark) => markTooltip('output', mark))}
-              contentEditable={!isTranslationBusy}
+              contentEditable={!isTranslationBusy && !isTextReadOnly}
+              tabIndex={isTextReadOnly ? 0 : undefined}
               suppressContentEditableWarning
               data-role="translation-input"
               data-line-no={lineNo}
@@ -482,7 +494,10 @@ export default function EditorTableLine({
                 onFocus();
                 controller.onInputFocus('output');
               }}
-              onClick={() => reportSelection('output')}
+              onClick={() => {
+                reportSelection('output');
+                onTextClick?.('output');
+              }}
               onKeyDown={(event) => handleTextKeyDown('output', event)}
               onKeyUp={() => reportSelection('output')}
               onSelect={() => reportSelection('output')}

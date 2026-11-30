@@ -19,6 +19,8 @@ type TSearchRowProps = Pick<
   | 'markTooltip'
   | 'onMarkKeyDown'
   | 'onKeyDown'
+  | 'isTextReadOnly'
+  | 'onTextClick'
 >;
 
 // The key in the highlights' "Press Enter to replace" tooltip, as the tooltips' keystroke hints
@@ -33,8 +35,9 @@ const isPlainEnter = (event: KeyboardEvent) =>
   event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey;
 
 /** What the table's rows add while Find & Replace is open: no spellcheck, tempo check or character
- * edits, the query's highlights, and Enter: in replace mode it replaces the highlight the caret
- * is in, otherwise it leaves the search on the row's line, wherever the caret is. `fingerprint` is what that
+ * edits, and the query's highlights. In replace mode the rows stay editable, and Enter replaces the
+ * highlight the caret is in (its tooltip says so). In search mode the rows are read-only results
+ * to pick from: Enter or a click on a row's text leaves the search on that line, no tooltips. `fingerprint` is what that
  * adds to the rows' render cache key (empty while closed); `getRowProps` is undefined while
  * closed. */
 export function useSearchRowProps(): {
@@ -63,27 +66,26 @@ export function useSearchRowProps(): {
         // list itself stays as the query found it
         sourceMarks: query ? findMatches(row.sourceText, query) : NO_MARKS,
         outputMarks: query && searchesOutput ? findMatches(row.translatedText, query) : NO_MARKS,
-        // Says what Enter does on the highlight the caret is in. The replacement is read when it's
-        // shown: rows are cached across replacement edits (it only changes while focus is in its
-        // field anyway)
-        markTooltip: () => (
-          <TooltipSimple>
-            {isReplaceMode ? (
-              <Trans
-                t={t}
-                i18nKey="findReplace.enterToReplace"
-                values={{ text: editor.get.searchReplacement() }}
-                components={{ key: enterKeyTag, text: <strong /> }}
-              />
-            ) : (
-              <Trans
-                t={t}
-                i18nKey="findReplace.enterToGoToLine"
-                components={{ key: enterKeyTag }}
-              />
-            )}
-          </TooltipSimple>
-        ),
+        // Replace mode: says what Enter does on the highlight the caret is in. The replacement is
+        // read when it's shown: rows are cached across replacement edits (it only changes while
+        // focus is in its field anyway). Search mode shows none: the results are only picked from
+        markTooltip: isReplaceMode
+          ? () => (
+              <TooltipSimple>
+                <Trans
+                  t={t}
+                  i18nKey="findReplace.enterToReplace"
+                  values={{ text: editor.get.searchReplacement() }}
+                  components={{ key: enterKeyTag, text: <strong /> }}
+                />
+              </TooltipSimple>
+            )
+          : undefined,
+        // Search mode: the results are a list to pick from -- read-only but focusable, Up/Down
+        // walking them; a click on a row's text leaves the search for the table on that line, kept
+        // where it is on screen (the click's focus already made it the focused line)
+        isTextReadOnly: !isReplaceMode,
+        onTextClick: isReplaceMode ? undefined : () => editor.closeSearch({ restoreFocus: true }),
         // Replace mode: Enter with the caret in a highlight replaces that match (elsewhere it stays
         // a line break)
         onMarkKeyDown: isReplaceMode

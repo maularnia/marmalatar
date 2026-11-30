@@ -929,8 +929,8 @@ function getSelectedQuery(): string | null {
 }
 
 /** Opens Find & Replace searching for the selected text if there is any (every line is listed
- * otherwise), with focus in the query input -- or, for `replace: true` (ctrl+r) with text selected,
- * in the replacement input. While already open it does the same, keeping the query and results unless a
+ * otherwise), with focus in the query input -- or, for `replace: true` (ctrl+r) with text selected
+ * or a query already typed, in the replacement input. While already open it does the same, keeping the query and results unless a
  * selection replaces them. */
 export function openSearch({ replace }: { replace: boolean }): void {
   // Read before anything moves focus, which would drop the selection
@@ -939,9 +939,10 @@ export function openSearch({ replace }: { replace: boolean }): void {
   Service.dispatch(searchOpened({ lineNos: wasOpen ? [] : findResultLineNos('') }));
   if (selectedQuery !== null) setSearchQuery(selectedQuery);
   if (!wasOpen) media.pause();
-  // Ctrl+R goes to the replacement only with selected text to replace; without any, there's
-  // nothing to find yet, so it's the query field, as Ctrl+F
-  focusSearchHeaderInput(replace && selectedQuery ? 'replacement' : 'query');
+  // Ctrl+R goes to the replacement once there's something to replace: selected text, or a query
+  // already typed. Without either there's nothing to find yet, so it's the query field, as Ctrl+F
+  const hasQuery = Boolean(selectedQuery ?? Service.select(selectSearchQuery));
+  focusSearchHeaderInput(replace && hasQuery ? 'replacement' : 'query');
 }
 
 /** Closes Find & Replace and resets it, the table listing every line again. `restoreFocus` puts
