@@ -17,7 +17,7 @@ export function dismissToast(id: TToastId): void {
   Service.dispatch(toastDismissed(id));
 }
 
-/** Shows a toast; it closes itself after its type's timeout (errors stay until dismissed). Only the
+/** Shows a toast; it closes itself after its type's timeout (MessageTypeToTimeout). Only the
  * last MAX_TOASTS stay on screen: older ones, errors included, are dismissed as new ones come. */
 export function pushToast({ type, title, message }: TToastParams): TToastId {
   const id = nextId++;

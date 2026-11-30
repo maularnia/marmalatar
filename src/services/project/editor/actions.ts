@@ -9,6 +9,7 @@ import {
   makeCopyOperationFailedMessage,
   makeEntryTimeShiftBlockedMessage,
   makeLineDeletedMessage,
+  makeLineSplitDeclinedMessage,
   makeLineSplitMessage,
   makeLineTooShortToSplitMessage,
   makeLinesMergedMessage,
@@ -28,7 +29,7 @@ import {
 } from './dialogs/characterPool/characterPoolConfirmations';
 import { splitCharacterName } from '@utils/characterName';
 import { parseCharacterList } from '@utils/characters';
-import { autoFixTiming } from '@utils/tempo';
+import { autoFixTiming, getSplitTiming, isSplitDecline } from '@utils/tempo';
 import { TEMPO_STANDARD_CUSTOM } from '@bridge/definitions/projectEntry';
 import { applyTempoStandard } from '@utils/tempoTemplates';
 import {
@@ -92,6 +93,7 @@ import {
   selectIsSearchOpen,
   textReplacedInLines,
   type TSearchColumn,
+  getSplitRatio,
 } from './slice';
 
 // The editor service's operations. They read their own state with Service.select(localSelector), not the
@@ -569,7 +571,22 @@ export function splitLine(lineIndex: number): void {
   if (isBulkTranslationRunning()) return;
   const focusedColumn = Service.select(selectFocusedColumn);
   if (focusedColumn !== 'source' && focusedColumn !== 'output') return;
-  Service.dispatch(lineSplit({ lineIndex, cursorOffset, column: focusedColumn }));
+  const line = lines()[lineIndex];
+  if (!line) return;
+  // With tempo on, the halves keep the project's interval apart and its minimum duration each;
+  // without it, they just meet at the cut
+  const tempo = Service.select(selectProjectTempo);
+  const timing = getSplitTiming(
+    line.start_time,
+    line.end_time,
+    getSplitRatio(line, cursorOffset, focusedColumn),
+    tempo.enabled ? tempo : null
+  );
+  if (isSplitDecline(timing)) {
+    toast.push(makeLineSplitDeclinedMessage(timing));
+    return;
+  }
+  Service.dispatch(lineSplit({ lineIndex, cursorOffset, column: focusedColumn, timing }));
   refocusLineAfterRender(lineIndex, focusedColumn);
   toast.push(makeLineSplitMessage());
 }

@@ -14,7 +14,7 @@ export const LARGE_SCREEN_THRESHOLD = 1650;
 export const MEDUIM_SCREEN_THRESHOLD = 1440;
 
 export const MessageTypeToTimeout: { [key in TMessageType]: number } = {
-  [TMessageType.ERROR]: Infinity,
+  [TMessageType.ERROR]: 15_000,
   [TMessageType.WARNING]: 10_000,
   [TMessageType.MESSAGE]: 6_000,
 };
