@@ -36,6 +36,9 @@ import {
   focusSearchHeaderInput,
   goToLine,
   openGoToLine,
+  reportTablePreRendered,
+  reportTablePreRenderProgress,
+  preRenderTable,
   getSourceSelection,
   insertLine,
   mergeLines,
@@ -98,7 +101,6 @@ import {
   setTextSelection,
   setTotalLinesToTranslate,
   setVideoCollapsed,
-  setTableMeasure,
   updateLineTiming,
   updateTranslationCharacter,
 } from './editor/slice';
@@ -130,6 +132,7 @@ import {
 
 export { default as projectReducer } from './slice';
 export { projectAutosaveMiddleware } from './autosave';
+export { projectPositionMemoryMiddleware } from './positionMemory';
 export type { TProjectEntry } from './slice';
 
 export const projects = new Service('project', {
@@ -215,7 +218,6 @@ export const editor = new Service('editor', {
     setTextSelection,
     setTotalLinesToTranslate,
     setVideoCollapsed,
-    setTableMeasure,
     updateLineTiming,
     updateTranslationCharacter,
   },
@@ -259,6 +261,9 @@ export const editor = new Service('editor', {
     focusSearchHeaderInput,
     goToLine,
     openGoToLine,
+    reportTablePreRendered,
+    reportTablePreRenderProgress,
+    preRenderTable,
     getSourceSelection,
     insertLine,
     mergeLines,

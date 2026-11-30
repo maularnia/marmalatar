@@ -1,6 +1,4 @@
 import { media } from '@src/services/media';
-import { menu } from '@src/services/menu';
-import { modal } from '@src/services/modal';
 import { settings } from '@src/services/settings';
 import { KeystrokeZoneContext } from '@src/layout/components/KeystrokeZone/KeystrokeZone';
 import { editor, projects } from '@src/services/project';
@@ -26,7 +24,6 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
-import { BuildingTableOverlay } from './components/BuildingTableOverlay';
 import FloatingVideoBlock from './components/FloatingVideoBlock/FloatingVideoBlock';
 import VirtualizedList, {
   VirtualizedListHandle,
@@ -48,13 +45,15 @@ import { passesTempo } from '@utils/tempo';
 import { useRenderCache } from './hooks/useRenderCache';
 import { ExportButton } from './segments/ExportButton';
 
-// The table's rows while the measuring pass after a project opens locks the editor: blurred under
-// BuildingTableOverlay. Set with the overlay's delay, so a short pass never flashes it; lifted at once
-const LockableTable = styled.div`
+// The table while its project is still opening (rendered, pre-rendered, going to its line): blurred
+// until it's ready to work with (the pre-render's `ready`), then sharp
+const OpeningTable = styled.div`
+  /* Clearing fades; blurring is immediate (no transition while opening), so a newly opened
+     project never shows sharp for a moment */
   transition: filter 200ms ease;
-  &.isLocked {
+  &.isOpening {
     filter: blur(${CSSVar('blurLight')});
-    transition: filter 200ms ease 300ms;
+    transition: none;
   }
 `;
 
@@ -173,6 +172,7 @@ export default function Editor() {
     searchQuery,
     projectId,
     isTableLocked,
+    tableMeasure,
   ] = useAppSelectors(
     editor.selectFocusedLineIndex,
     settings.selectIsSmallScreen,
@@ -187,7 +187,8 @@ export default function Editor() {
     editor.selectIsSearchOpen,
     editor.selectSearchQuery,
     projects.selectId,
-    editor.selectIsTableLocked
+    editor.selectIsTableLocked,
+    editor.selectTableMeasure
   );
   const { zoneRef } = use(KeystrokeZoneContext);
   const searchRows = useSearchRowProps();
@@ -323,53 +324,28 @@ export default function Editor() {
       : getLineFingerprint(row);
 
   // Every row is rendered once up front to measure it (the list's measureOnInit), so positions far
-  // from the rendered window are exact. The pass after a project opens locks the editor -- rows out
-  // of reach behind the table's overlay with its progress, shortcuts, controls and playback off --
-  // and hands focus to the editor when it ends. Later passes (rows added since) run unseen; a
-  // resize keeps the heights. The list is keyed by the project, so another project starts without
-  // the previous one's heights.
-  const initialMeasureRef = useRef<{ projectId: string | null; isDone: boolean }>({
-    projectId,
-    isDone: false,
-  });
-  if (initialMeasureRef.current.projectId !== projectId) {
-    initialMeasureRef.current = { projectId, isDone: false };
-  }
-  const handleMeasureStart = (total: number) => {
-    if (initialMeasureRef.current.isDone) return;
-    // The video stays stopped while the editor is locked (playFocusedLine refuses until then)
-    media.pause();
-    editor.setTableMeasure({ measured: 0, total });
-  };
-  const handleMeasureProgress = (measured: number, total: number) => {
-    if (initialMeasureRef.current.isDone) return;
-    editor.setTableMeasure({ measured, total });
-  };
-  const handleMeasureComplete = () => {
-    if (initialMeasureRef.current.isDone) return;
-    initialMeasureRef.current.isDone = true;
-    editor.setTableMeasure(null);
-  };
-  // A project closed or switched mid-pass never reports its end: the lock goes with it
+  // from the rendered window are exact: the pre-render. It starts only once the project service
+  // asks for it (editor.preRenderTable, after the table's first render), behind an info window with
+  // its progress and with the editor locked; the service goes to the line once it's done. Later
+  // passes (rows added since) run unseen; a resize keeps the heights. The list is keyed by the
+  // project, so another project starts without the previous one's heights.
+  const isPreRendering = tableMeasure.status === 'preRendering';
+  // A project opening (the pre-render back to `idle`) starts at the table's top, row 0, whatever the
+  // previous one was scrolled to: the pre-render runs from there, and the project service goes to
+  // the saved line once it's done (goToLine('restore'))
+  useLayoutEffect(() => {
+    if (tableMeasure.status !== 'idle') return;
+    const scrollContainer = scrollContainerRef.current;
+    if (scrollContainer) scrollContainer.scrollTop = 0;
+  }, [tableMeasure.status]);
+  // A project closed or switched mid-pre-render never reports its end: it ends with the table, so
+  // whatever awaits it never hangs
   useEffect(
     () => () => {
-      editor.setTableMeasure(null);
+      editor.reportTablePreRendered();
     },
     [projectId]
   );
-  // The lock lifted: the focused line's input takes focus, wherever it is now -- opening the
-  // project asked for it while the rows couldn't take it. In an effect, not in the completion
-  // callback: the rows stay inert until this render commits, and an inert input refuses focus.
-  // Not while an overlay or a dialog is open: focus belongs to it, and the overlay hands it back
-  // to the editor itself when it closes (Overlay's FocusTrap onUnmount).
-  const wasTableLockedRef = useRef(isTableLocked);
-  useEffect(() => {
-    const wasLocked = wasTableLockedRef.current;
-    wasTableLockedRef.current = isTableLocked;
-    if (!wasLocked || isTableLocked) return;
-    if (menu.get.isOverlayOpen() || modal.get.isOpen()) return;
-    editor.goToLine('last');
-  }, [isTableLocked]);
 
   // `isPreRender`: the list renders the row only to measure it (measureOnInit), out of sight and out
   // of reach. It looks the same, but registers nowhere and acts on nothing, and isn't cached: the
@@ -442,7 +418,6 @@ export default function Editor() {
         }
       >
         <Root>
-          <BuildingTableOverlay scrollContainerRef={scrollContainerRef} />
           <FloatingVideoBlock
             scrollContainerRef={scrollContainerRef}
             virtualizedListRef={virtualizedListRef}
@@ -450,7 +425,10 @@ export default function Editor() {
             focusedLineIndex={focusedLineIndex}
           />
           {/* Not positioned, so the list's offsetTop is unchanged */}
-          <LockableTable inert={isTableLocked} className={classNames({ isLocked: isTableLocked })}>
+          <OpeningTable
+            inert={isTableLocked}
+            className={classNames({ isOpening: tableMeasure.status !== 'ready' })}
+          >
             <VirtualizedList
               key={projectId ?? undefined}
               ref={virtualizedListRef}
@@ -466,10 +444,11 @@ export default function Editor() {
                 renderVirtualizedLine(item, onMeasure, isPreRender)
               }
               onLayoutChange={syncLineGeometry}
-              measureOnInit
-              onInitMeasureStart={handleMeasureStart}
-              onInitMeasureProgress={handleMeasureProgress}
-              onInitMeasureComplete={handleMeasureComplete}
+              measureOnInit={tableMeasure.status !== 'idle'}
+              onInitMeasureProgress={(measured, total) =>
+                isPreRendering && editor.reportTablePreRenderProgress(measured, total)
+              }
+              onInitMeasureComplete={() => isPreRendering && editor.reportTablePreRendered()}
             >
               {/* Under the rows: the merge candidates' backdrops, then the focused line's */}
               <MergeCandidateBackdrops
@@ -489,7 +468,7 @@ export default function Editor() {
               />
               {!isSearchOpen && <FocusedLinePanel top={geometry.focused?.top ?? null} />}
             </VirtualizedList>
-          </LockableTable>
+          </OpeningTable>
           {isSearchOpen && displayedLines.length === 0 && (
             <EmptyMessage>{tEditor('findReplace.noResults')}</EmptyMessage>
           )}
