@@ -28,6 +28,9 @@ import { useSpellchecker } from './useSpellchecker';
 // How long to wait, after the user stops typing, before a spellcheck request is sent and its
 // result applied -- marks must never be requested/injected mid-keystroke.
 const SPELLCHECK_DEBOUNCE_MS = 300;
+// How long the editor has to keep focus before its text is checked: moving quickly through lines
+// (holding Up/Down) focuses each one in passing, and none of those should start a check
+const FOCUS_SPELLCHECK_DELAY_MS = 100;
 
 // How long the text caret must stay inside a mark before the suggestions panel opens. Closing is
 // always immediate (no symmetric delay) -- see the selectionchange effect below.
@@ -148,6 +151,7 @@ export function TinyDivEditor({
   const [activePanel, setActivePanel] = useState<TActivePanel | null>(null);
   const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusCheckTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeMarkIdRef = useRef<string | null>(null);
   const [lastSentValue, setLastSentValue] = useState('');
 
@@ -220,6 +224,7 @@ export function TinyDivEditor({
     return () => {
       if (debounceTimeoutRef.current) clearTimeout(debounceTimeoutRef.current);
       if (showTimeoutRef.current) clearTimeout(showTimeoutRef.current);
+      if (focusCheckTimeoutRef.current) clearTimeout(focusCheckTimeoutRef.current);
     };
   }, []);
 
@@ -310,6 +315,8 @@ export function TinyDivEditor({
     // stale dictionary request never resolves after (and overwrites) a newer one.
     cancel();
     if (debounceTimeoutRef.current) clearTimeout(debounceTimeoutRef.current);
+    // Typing checks the text itself, once it settles
+    if (focusCheckTimeoutRef.current) clearTimeout(focusCheckTimeoutRef.current);
     debounceTimeoutRef.current = setTimeout(() => {
       // The div may have been blurred during the debounce window -- the typed text must still
       // propagate via `onInput` regardless (that's data, not spellcheck), but the dictionary check
@@ -323,13 +330,20 @@ export function TinyDivEditor({
     }, SPELLCHECK_DEBOUNCE_MS);
   };
 
-  // Lazily checks a div the first time it's actually focused -- `check` itself skips the work if
-  // the text was already checked, so this can call it unconditionally.
+  // Lazily checks a div once it's actually focused -- `check` itself skips the work if the text was
+  // already checked, so this can call it unconditionally. Only once focus has stayed for
+  // FOCUS_SPELLCHECK_DELAY_MS, and with the text it has then: a div focused in passing is never
+  // checked (blur drops the wait).
   const handleFocus = (event: FocusEvent<HTMLDivElement>) => {
-    const text = contentEditableHtmlToText(event.currentTarget.innerHTML);
+    const el = event.currentTarget;
     cancel();
     if (debounceTimeoutRef.current) clearTimeout(debounceTimeoutRef.current);
-    void check(text);
+    if (focusCheckTimeoutRef.current) clearTimeout(focusCheckTimeoutRef.current);
+    focusCheckTimeoutRef.current = setTimeout(() => {
+      focusCheckTimeoutRef.current = null;
+      if (document.activeElement !== el) return;
+      void check(contentEditableHtmlToText(el.innerHTML));
+    }, FOCUS_SPELLCHECK_DELAY_MS);
     rest.onFocus?.(event);
   };
 
@@ -509,6 +523,7 @@ export function TinyDivEditor({
         $activeCustomMarkCss={activeCustomMarkCss}
         onFocus={handleFocus}
         onBlur={(event) => {
+          if (focusCheckTimeoutRef.current) clearTimeout(focusCheckTimeoutRef.current);
           closeSuggestions();
           rest.onBlur?.(event);
         }}
